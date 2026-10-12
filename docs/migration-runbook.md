@@ -199,6 +199,84 @@ select has_function_privilege('anon', 'public.fz_owns_account(uuid)', 'execute')
 select has_function_privilege('authenticated', 'public.fz_owns_account(uuid)', 'execute'); -- expect true
 ```
 
+## fz_user_provisioning (20250101000030, C1.a) - local only until C1.c
+
+Moves user provisioning from the Go JIT middleware to the database (spec RPC-12, AUTH-1, AUTH-4).
+
+| Object | Purpose |
+|---|---|
+| `fz_handle_new_user()` + trigger `fz_on_auth_user_created` (AFTER INSERT ON auth.users) | Provision a `finanzapp_users` row on signup. `ON CONFLICT DO NOTHING` without target; never raises (inner exception block downgrades any failure to a WARNING); skips users without an email. |
+| `fz_backfill_finanzapp_users()` | Idempotent backfill of auth users without a row (executed once by the migration; EXECUTE for nobody but the owner). |
+| `fz_ensure_current_user()` | Idempotent JIT fallback called by the app once per sign-in (FZ401 no session, FZ404 no auth user, FZ409 email owned by another profile id). |
+| `fz_shares_household_with(uuid)` | SECURITY DEFINER helper for the partner read policy (pending or active household). |
+| Policies `fz_users_select_own_or_partner`, `fz_users_update_own` | Own row (+ partner row) readable; only own row updatable. |
+| Column grants for `authenticated` | SELECT `(id, email, full_name, created_at)` and UPDATE `(full_name)`; no INSERT/DELETE. Column level on purpose: prod may hold extra columns (a legacy `password_hash` is suspected) that must stay unreadable, and the table-level guards in `00_lockdown`/`01_new_table_guard` keep passing. |
+
+Design notes and tradeoffs:
+
+- Shared database. The trigger fires for EVERY signup in `auth.users`, including users of ramirx_*, mercapp_* and planning_web_*. It provisions every user that has an email: a profile row is two inert text columns under RLS, it matches Go (which provisioned any valid JWT holder), and the cutover check "auth users without a row = 0" stays meaningful. The stricter alternative (only signups carrying a FinanzApp marker in `raw_user_meta_data`) was not chosen because pre-marker and non-app users would depend on the ensure fallback alone. The trigger cannot break another app's signup: failures are swallowed (tested with a failing CHECK constraint).
+- `full_name` is stored as `''`, not NULL: the Go API scans it into a non-null `string` and answers 500 on NULL while it still serves traffic.
+- Email collisions (`finanzapp_users.email` is UNIQUE, `id` is not an FK to `auth.users`): the signup succeeds, no row is created for the new id, and `fz_ensure_current_user()` reports FZ409. Review such cases by hand (query below).
+- Down file: `supabase/rollback/20250101000030_fz_user_provisioning.down.sql` (drops trigger, policies, grants, functions; keeps provisioned rows). Verified locally: re-apply x2, down, down x2, re-apply.
+- pgTAP `03_authz_helpers` assertion 2 was generalized (SECURITY DEFINER `fz_*` must pin `search_path`; STABLE is required only for the four helpers) because this migration adds volatile functions.
+
+### Production apply (C1.c) - user runs, NOT applied by the agent
+
+1. Backup first (same procedure as T0.7, new folder for the date). The BDJR project is shared: do not touch other objects.
+2. Re-check for foreign triggers on `auth.users` right before applying (T0.6 caveat):
+
+```sql
+select t.tgname, pg_get_triggerdef(t.oid)
+from pg_trigger t
+where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal;
+-- expect 0 rows, or only triggers you recognize; fz_on_auth_user_created must not exist yet
+select proname from pg_proc where proname ilike '%new_user%' or proname ilike '%handle_user%';
+```
+
+3. Pre-check (read-only): how many users will be backfilled and which collide on email.
+
+```sql
+select count(*) filter (where f.id is null and nullif(btrim(coalesce(u.email, '')), '') is not null) as to_backfill,
+       count(*) filter (where nullif(btrim(coalesce(u.email, '')), '') is null) as without_email,
+       count(*) as total_auth_users
+from auth.users u left join public.finanzapp_users f on f.id = u.id;
+
+select u.id, u.email, f.id as existing_profile_id
+from auth.users u join public.finanzapp_users f on f.email = u.email and f.id <> u.id;  -- expect 0 rows
+```
+
+4. Apply the full contents of `supabase/migrations/20250101000030_fz_user_provisioning.sql` (SQL Editor, or Supabase MCP `execute_sql` with explicit authorization; if a write times out, verify state read-only and check `pg_stat_activity` for lock waiters before retrying). It is idempotent.
+5. Verify:
+
+```sql
+-- no auth user (with an email) left without a profile row: expect 0 (minus any collision found in step 3)
+select count(*) from auth.users u left join public.finanzapp_users f on f.id = u.id
+where f.id is null and nullif(btrim(coalesce(u.email, '')), '') is not null;
+
+-- trigger listed, enabled ('O'), AFTER INSERT row trigger
+select tgname, tgenabled, tgtype, tgrelid::regclass from pg_trigger
+where tgrelid = 'auth.users'::regclass and not tgisinternal;
+
+-- functions: security definer, search_path pinned, execute only where intended
+select proname, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_handle_new_user', 'fz_backfill_finanzapp_users', 'fz_ensure_current_user', 'fz_shares_household_with');
+-- expect prosecdef = t, proconfig contains search_path="", anon_exec = f everywhere,
+-- auth_exec = t only for fz_ensure_current_user and fz_shares_household_with
+
+select policyname, cmd, roles from pg_policies where tablename = 'finanzapp_users';           -- 2 rows
+select grantee, privilege_type, column_name from information_schema.column_privileges
+where table_name = 'finanzapp_users' and grantee in ('anon', 'authenticated') order by 1, 2, 3;
+-- expect authenticated: SELECT on created_at, email, full_name, id; UPDATE on full_name; nothing for anon
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');                 -- expect 0
+```
+
+6. Go keeps working: it uses the postgres pooler role (bypasses RLS) and the new rows have `full_name = ''`, never NULL. Smoke: log in with the existing app build (Go path) and confirm `/users/me` still loads.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
