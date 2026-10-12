@@ -96,6 +96,33 @@ class FakeSupabaseHttp {
 
   CapturedSupabaseRequest get lastRequest => requests.last;
 
+  /// Installs a signed-in session for [userId] without touching the network.
+  ///
+  /// The session has no refresh token, so a refresh attempt fails like a dead
+  /// session would. Requests then carry `Authorization: Bearer
+  /// fake-access-token`.
+  Future<void> signInAs(String userId, {String email = 'user@test.dev'}) async {
+    final expiresAt =
+        DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+        1000;
+    await client.auth.recoverSession(
+      jsonEncode({
+        'access_token': 'fake-access-token',
+        'token_type': 'bearer',
+        'expires_in': 3600,
+        'expires_at': expiresAt,
+        'user': {
+          'id': userId,
+          'aud': 'authenticated',
+          'email': email,
+          'app_metadata': <String, dynamic>{},
+          'user_metadata': <String, dynamic>{},
+          'created_at': '2026-01-01T00:00:00Z',
+        },
+      }),
+    );
+  }
+
   void enqueue(FakeResponse response) => _queue.add(response);
 
   Future<http.Response> _handle(http.Request request) async {

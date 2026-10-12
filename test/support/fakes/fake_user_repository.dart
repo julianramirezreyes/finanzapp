@@ -13,6 +13,9 @@ class FakeUserRepository implements UserRepository {
 
   final List<String> profileUpdates = [];
 
+  /// How many times [ensureProvisioned] was called.
+  int provisionCalls = 0;
+
   @override
   Future<UserProfile> getMe() async {
     if (error != null) throw error!;
@@ -23,5 +26,11 @@ class FakeUserRepository implements UserRepository {
   Future<void> updateProfile({required String fullName}) async {
     if (error != null) throw error!;
     profileUpdates.add(fullName);
+  }
+
+  @override
+  Future<void> ensureProvisioned() async {
+    provisionCalls++;
+    if (error != null) throw error!;
   }
 }

@@ -64,6 +64,25 @@ void main() {
       expect(result, {'ok': true});
     });
 
+    test('signInAs installs a session and sends its bearer token', () async {
+      final fake = FakeSupabaseHttp()..enqueue(FakeResponse.json([]));
+
+      await fake.signInAs('user-42');
+      await fake.client.from('t').select();
+
+      expect(fake.client.auth.currentUser?.id, 'user-42');
+      expect(
+        fake.lastRequest.headers['Authorization'],
+        'Bearer fake-access-token',
+      );
+    });
+
+    test('without signInAs there is no session and the anon key is used', () {
+      final fake = FakeSupabaseHttp();
+
+      expect(fake.client.auth.currentUser, isNull);
+    });
+
     test('serves queued responses in order, then repeats the last', () async {
       final fake = FakeSupabaseHttp()
         ..enqueue(

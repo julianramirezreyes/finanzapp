@@ -26,4 +26,9 @@ class HttpUserRepository implements UserRepository {
       throw Exception('Failed to update profile: $e');
     }
   }
+
+  /// The Go auth middleware provisions the user (idempotent JIT insert) on
+  /// every request, so there is nothing to do here.
+  @override
+  Future<void> ensureProvisioned() async {}
 }

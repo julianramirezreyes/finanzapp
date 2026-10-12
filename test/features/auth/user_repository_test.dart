@@ -35,19 +35,6 @@ void main() {
     expect(repo, isA<HttpUserRepository>());
   });
 
-  test('supabase flag is not implemented yet (guarded until C1)', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.user: 'supabase'},
-      ),
-    );
-    expect(
-      () => container.read(userRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-  });
-
   test('the fake implements the interface without a transport', () async {
     final UserRepository repo = FakeUserRepository();
     expect((await repo.getMe()).id, 'user-1');
@@ -91,6 +78,12 @@ void main() {
         HttpUserRepository(buildFakeDio(adapter)).getMe(),
         throwsException,
       );
+    });
+
+    test('ensureProvisioned is a no-op: Go provisions on every call', () async {
+      final adapter = FakeDioAdapter(statusCode: 200);
+      await HttpUserRepository(buildFakeDio(adapter)).ensureProvisioned();
+      expect(adapter.requests, isEmpty);
     });
 
     test('updateProfile issues PUT /users/me with full_name', () async {
