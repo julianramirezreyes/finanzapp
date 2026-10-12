@@ -1,6 +1,6 @@
-import 'package:finanzapp_v2/core/network/dio_client.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
+import 'package:finanzapp_v2/features/auth/data/user_repository.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/household/data/household_repository.dart';
 import 'package:finanzapp_v2/features/household/data/household_snapshot_repository.dart';
@@ -586,9 +586,9 @@ class _HouseholdHistoryScreenState
       builder: (context) {
         return FutureBuilder<String?>(
           future: ref
-              .read(dioProvider)
-              .get('/users/me')
-              .then((r) => r.data['id'] as String?),
+              .read(userRepositoryProvider)
+              .getMe()
+              .then((profile) => profile.id),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
