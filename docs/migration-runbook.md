@@ -28,3 +28,37 @@ prod apply logs and verification output. Never record secrets or keys here.
 | Version | Date | Backup path | Verification output |
 |---------|------|-------------|---------------------|
 | (none yet) | | | |
+
+## Baseline migration mapping (T0.3)
+
+Go migrations 000-026 were copied verbatim (byte-identical) from the retired backend. Production already has them applied by the Go runner (table finanzapp_schema_migrations); these files are history and local-reset only. Do NOT push them to production (see T0.8 for history repair).
+
+| Original | New file |
+|----------|----------|
+| 000_baseline_schema.sql | 20250101000000_000_baseline_schema.sql |
+| 001_core_hardening.sql | 20250101000001_001_core_hardening.sql |
+| 002_vault_and_ordering.sql | 20250101000002_002_vault_and_ordering.sql |
+| 003_split_method.sql | 20250101000003_003_split_method.sql |
+| 004_allow_null_user_b.sql | 20250101000004_004_allow_null_user_b.sql |
+| 005_fix_transaction_delete_cascade.sql | 20250101000005_005_fix_transaction_delete_cascade.sql |
+| 006_fix_period_trigger.sql | 20250101000006_006_fix_period_trigger.sql |
+| 007_paid_with_credit_card_and_tax_cc_flag.sql | 20250101000007_007_paid_with_credit_card_and_tax_cc_flag.sql |
+| 008_automation_context_budget.sql | 20250101000008_008_automation_context_budget.sql |
+| 009_soft_delete_accounts.sql | 20250101000009_009_soft_delete_accounts.sql |
+| 010_credit_card_fields.sql | 20250101000010_010_credit_card_fields.sql |
+| 011_pockets.sql | 20250101000011_011_pockets.sql |
+| 012_vault_card_id.sql | 20250101000012_012_vault_card_id.sql |
+| 013_installments.sql | 20250101000013_013_installments.sql |
+| 014_user_tax_settings.sql | 20250101000014_014_user_tax_settings.sql |
+| 015_household_snapshot_sync.sql | 20250101000015_015_household_snapshot_sync.sql |
+| 016_capture_refactor_columns.sql | 20250101000016_016_capture_refactor_columns.sql |
+| 017_consolidate_balance_trigger.sql | 20250101000017_017_consolidate_balance_trigger.sql |
+| 018_backfill_debt_identity.sql | 20250101000018_018_backfill_debt_identity.sql |
+| 019_fix_recurring_payment_date.sql | 20250101000019_019_fix_recurring_payment_date.sql |
+| 020_transaction_description_not_null.sql | 20250101000020_020_transaction_description_not_null.sql |
+| 021_vault_soft_delete.sql | 20250101000021_021_vault_soft_delete.sql |
+| 022_tax_total_purchases_exclude_balance.sql | 20250101000022_022_tax_total_purchases_exclude_balance.sql |
+| 023_tax_status_bogota_timezone.sql | 20250101000023_023_tax_status_bogota_timezone.sql |
+| 024_cc_consumption_guards.sql | 20250101000024_024_cc_consumption_guards.sql |
+| 025_split_method_proportional_default.sql | 20250101000025_025_split_method_proportional_default.sql |
+| 026_household_budget_ordering.sql | 20250101000026_026_household_budget_ordering.sql |
