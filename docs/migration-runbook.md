@@ -172,3 +172,15 @@ reported as skipped (`~N` in the test output). A skipped Supabase variant counts
 9. [ ] Flip is a separate commit touching only the default for this group; other groups remain independent.
 
 Rollback of a flip: revert the flip commit, or build with `--dart-define=FZ_DS_<KEY>=http`. No data migration is needed.
+
+## fz_error_codes (20250101000028, T7.1) - local only until bundled with the first prod migration
+
+`check_period_locked` now raises SQLSTATE `FZ423` and `check_single_active_household` raises `FZ409`
+(messages and logic unchanged; down file in `supabase/rollback/`). Not applied to production yet (T7.3).
+
+Go-compat analysis (why the live API keeps its behavior): `handlers/errors.go mapDBError` maps only
+23514/23505/23503/23502 and returns 500 for everything else. These triggers previously raised the default
+`P0001`, which is also unmapped, so through Go the DB-level path was already a 500 and stays a 500. The
+user-visible 400 for locked periods comes from Go's service-layer pre-check (`transaction_service.go`,
+`ErrValidation`) which runs before the trigger and is untouched. `FZ409` for households likewise surfaces as
+the same generic error as before. No Go code or message matching depends on `P0001` or the message text.
