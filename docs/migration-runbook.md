@@ -62,3 +62,12 @@ Go migrations 000-026 were copied verbatim (byte-identical) from the retired bac
 | 024_cc_consumption_guards.sql | 20250101000024_024_cc_consumption_guards.sql |
 | 025_split_method_proportional_default.sql | 20250101000025_025_split_method_proportional_default.sql |
 | 026_household_budget_ordering.sql | 20250101000026_026_household_budget_ordering.sql |
+
+## fz_rls_lockdown (20250101000027) - already applied in production
+
+Captures the manual Phase 0a/0b lockdown done in prod on 2026-10-12 (RLS on and anon/authenticated
+revoked on all finanzapp_* tables; EXECUTE revoked on 10 FinanzApp functions). It is idempotent and
+therefore a no-op in prod. Never run it with `db push`; mark it applied in the prod history with
+`supabase migration repair --status applied 20250101000027` (T0.8). The down file lives in
+`supabase/rollback/` and is DANGEROUS (re-exposes data to the anon key); manual use only.
+Local has 18 finanzapp_* tables, prod 19 (finanzapp_schema_migrations); the migration loops dynamically.
