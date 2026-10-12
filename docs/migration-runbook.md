@@ -99,3 +99,44 @@ Option (b), NOT implemented, only if the user confirms after sharing that output
 mercapp_* / planning_web_* do not rely on defaults: `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA
 public REVOKE ALL ON TABLES FROM anon, authenticated;` (affects only tables created by that role in
 the whole schema, including other apps' future tables).
+
+## T0.6 handle_new_user drift check (production, 2026-10-12)
+
+The user ran two read-only queries in the PRODUCTION Supabase SQL Editor on 2026-10-12 and reported the results.
+
+Query 1, non-internal triggers on `auth.users`:
+
+```sql
+select t.tgname
+from pg_trigger t
+join pg_class c on c.oid = t.tgrelid
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'auth' and c.relname = 'users' and not t.tgisinternal;
+```
+
+Result: 0 rows.
+
+Query 2, functions that look like a user-provisioning handler (all schemas):
+
+```sql
+select n.nspname, p.proname
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where p.proname ilike '%new_user%' or p.proname ilike '%handle_user%';
+```
+
+Result: 0 rows.
+
+Conclusion: no production `handle_new_user` exists, so the planned `fz_handle_new_user` trigger on
+`auth.users` (C1.a) has no collision and nothing to reconcile, drop or replace. Today users are provisioned
+just-in-time by the Go middleware (`INSERT INTO finanzapp_users ... ON CONFLICT DO NOTHING`).
+
+Decisions and notes for C1.a:
+
+- Keep the planned names `fz_handle_new_user` and trigger `fz_on_auth_user_created`.
+- `finanzapp_users.id` is not a foreign key to `auth.users`, so the trigger must use `ON CONFLICT DO NOTHING`
+  without a conflict target (per design), to stay safe against the Go middleware racing the trigger.
+- Caveat: the BDJR project is shared with other apps. If a trigger on `auth.users` appears later, re-run
+  query 1 right before applying C1.a (C1.c) and reconcile then.
+- The optional third check from the task text (auth users without a `finanzapp_users` row) and the
+  prod-vs-local schema diff were not run here; the backfill in C1.a covers the former and S.2 the latter.
