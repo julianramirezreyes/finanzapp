@@ -1,42 +1,35 @@
-import 'package:dio/dio.dart';
-import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
+import 'package:finanzapp_v2/core/data/data_failure.dart';
+import 'package:finanzapp_v2/features/accounts/data/http_vault_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fake_dio_adapter.dart';
 
 void main() {
-  group('VaultRepository.deleteVaultItem (delete card 409)', () {
-    test('rethrows the DioException so the 409 status survives', () async {
+  group('HttpVaultRepository.deleteVaultItem (delete card 409)', () {
+    test('maps the 409 to HasMovementsFailure', () async {
       // The backend uses Go's http.Error -> plain-text body with a newline.
       final adapter = FakeDioAdapter(
         statusCode: 409,
         responseText:
             'No puedes eliminar una tarjeta con movimientos asociados\n',
       );
-      final repo = VaultRepository(buildFakeDio(adapter));
+      final repo = HttpVaultRepository(buildFakeDio(adapter));
 
-      DioException? caught;
-      try {
-        await repo.deleteVaultItem('acc-1', 'card-1');
-      } on DioException catch (e) {
-        caught = e;
-      }
-
-      expect(
-        caught,
-        isNotNull,
-        reason: 'must rethrow DioException, not a generic Exception',
-      );
-      expect(caught!.response?.statusCode, 409);
-      expect(
-        caught.response?.data.toString().trim(),
-        'No puedes eliminar una tarjeta con movimientos asociados',
+      await expectLater(
+        repo.deleteVaultItem('acc-1', 'card-1'),
+        throwsA(
+          isA<HasMovementsFailure>().having(
+            (f) => f.message,
+            'message',
+            'No puedes eliminar una tarjeta con movimientos asociados',
+          ),
+        ),
       );
     });
 
     test('issues a DELETE to the vault item endpoint on success', () async {
       final adapter = FakeDioAdapter(statusCode: 204);
-      final repo = VaultRepository(buildFakeDio(adapter));
+      final repo = HttpVaultRepository(buildFakeDio(adapter));
 
       await repo.deleteVaultItem('acc-1', 'card-1');
 

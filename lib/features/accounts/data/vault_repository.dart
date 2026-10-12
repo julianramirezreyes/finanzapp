@@ -1,11 +1,20 @@
-import 'package:dio/dio.dart';
+import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/network/dio_client.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
+import 'package:finanzapp_v2/features/accounts/data/http_vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
+import 'package:finanzapp_v2/features/accounts/domain/vault_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+export 'package:finanzapp_v2/features/accounts/domain/vault_repository.dart';
+
 final vaultRepositoryProvider = Provider<VaultRepository>((ref) {
-  return VaultRepository(ref.watch(dioProvider));
+  return switch (ref.watch(dataSourceFlagsProvider).of(RepoKey.vault)) {
+    DataSource.http => HttpVaultRepository(ref.watch(dioProvider)),
+    DataSource.supabase => throw UnimplementedError(
+      'SupabaseVaultRepository is not implemented yet (C5)',
+    ),
+  };
 });
 
 final vaultItemsProvider = FutureProvider.family<List<VaultItem>, String>((
@@ -96,101 +105,3 @@ final creditCardsWithDebtProvider = FutureProvider<List<Map<String, dynamic>>>((
   }
   return allCardsWithDebt;
 });
-
-class VaultRepository {
-  final Dio _dio;
-
-  VaultRepository(this._dio);
-
-  Future<List<VaultItem>> getVaultItems(String accountId) async {
-    try {
-      final response = await _dio.get('/accounts/$accountId/vault');
-      return (response.data as List).map((e) => VaultItem.fromJson(e)).toList();
-    } catch (e) {
-      throw Exception('Failed to fetch vault items: $e');
-    }
-  }
-
-  Future<void> createVaultItem(
-    String accountId,
-    String title,
-    String data,
-    bool isCard,
-  ) async {
-    try {
-      await _dio.post(
-        '/accounts/$accountId/vault',
-        data: {'title': title, 'data': data, 'is_card': isCard},
-      );
-    } catch (e) {
-      throw Exception('Failed to create vault item: $e');
-    }
-  }
-
-  Future<void> deleteVaultItem(String accountId, String itemId) async {
-    try {
-      await _dio.delete('/accounts/$accountId/vault/$itemId');
-    } on DioException {
-      // Rethrow so the caller can read response.statusCode (e.g. 409 when the
-      // card has movements) and show the backend message. Wrapping it in a
-      // generic Exception would discard the status the UI needs.
-      rethrow;
-    } catch (e) {
-      throw Exception('Failed to delete vault item: $e');
-    }
-  }
-
-  /// Drives the card's derived debt to zero without moving cash — the backend
-  /// writes a forgiveness row (exclude_from_balance). Returns the settled amount.
-  Future<double> settleCardDebt(String accountId, String itemId) async {
-    try {
-      final response = await _dio.post(
-        '/accounts/$accountId/vault/$itemId/settle',
-      );
-      final amount = (response.data?['settled_amount'] as num?)?.toDouble();
-      return amount ?? 0.0;
-    } catch (e) {
-      throw Exception('Failed to settle card debt: $e');
-    }
-  }
-
-  /// Archives (soft-deletes) the card so it disappears from the vault and the
-  /// debt rollups, without destroying its transaction history.
-  Future<void> archiveCard(String accountId, String itemId) async {
-    try {
-      await _dio.post('/accounts/$accountId/vault/$itemId/archive');
-    } catch (e) {
-      throw Exception('Failed to archive card: $e');
-    }
-  }
-
-  Future<void> updateVaultItem(
-    String accountId,
-    String itemId,
-    String title,
-    String data,
-    bool isCard,
-  ) async {
-    try {
-      await _dio.put(
-        '/accounts/$accountId/vault/$itemId',
-        data: {'title': title, 'data': data, 'is_card': isCard},
-      );
-    } catch (e) {
-      throw Exception('Failed to update vault item: $e');
-    }
-  }
-
-  Future<List<Map<String, dynamic>>> getVaultDebtSummary(
-    String accountId,
-  ) async {
-    try {
-      final response = await _dio.get('/accounts/$accountId/vault/debt');
-      return (response.data as List)
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    } catch (e) {
-      throw Exception('Failed to fetch vault debt summary: $e');
-    }
-  }
-}

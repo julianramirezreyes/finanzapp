@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/account.dart';
@@ -6,11 +5,13 @@ import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/fakes/fake_vault_repository.dart';
+
 /// One account ("bad") throws on every vault call (simulating a transient 401);
 /// the other ("good") holds a real credit card. The providers must return the
 /// good card instead of letting the bad account empty the whole list.
-class _FakeVaultRepo extends VaultRepository {
-  _FakeVaultRepo() : super(Dio());
+class _FakeVaultRepo extends FakeVaultRepository {
+  _FakeVaultRepo();
 
   @override
   Future<List<VaultItem>> getVaultItems(String accountId) async {

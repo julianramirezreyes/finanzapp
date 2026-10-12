@@ -1,5 +1,4 @@
-import 'package:dio/dio.dart';
-import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
@@ -9,14 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../support/fake_dio_adapter.dart';
-
-class _FixedDioNotifier extends DioClientNotifier {
-  _FixedDioNotifier(this._dio);
-  final Dio _dio;
-  @override
-  Dio build() => _dio;
-}
+import '../../support/fakes/fake_vault_repository.dart';
 
 VaultItem _item(String id, String accountId) => VaultItem(
   id: id,
@@ -41,24 +33,19 @@ void _ignoreBenignListTileAssertion() {
 
 Future<({int itemFetches})> _pumpAndDelete(
   WidgetTester tester, {
-  required int deleteStatusCode,
-  String? deleteText,
+  Object? deleteError,
 }) async {
   _ignoreBenignListTileAssertion();
   const accountId = 'acc-1';
   const itemId = 'item-1';
 
-  final adapter = FakeDioAdapter(
-    statusCode: deleteStatusCode,
-    responseText: deleteText,
-  );
-  final dio = buildFakeDio(adapter);
+  final repo = FakeVaultRepository(deleteError: deleteError);
   var itemFetches = 0;
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        dioProvider.overrideWith(() => _FixedDioNotifier(dio)),
+        vaultRepositoryProvider.overrideWithValue(repo),
         pocketsProvider(accountId).overrideWith((ref) async => []),
         vaultDebtSummaryProvider(accountId).overrideWith((ref) async => []),
         vaultItemsProvider(accountId).overrideWith((ref) async {
@@ -104,9 +91,9 @@ void main() {
     (tester) async {
       final result = await _pumpAndDelete(
         tester,
-        deleteStatusCode: 409,
-        deleteText:
-            'No puedes eliminar una tarjeta con movimientos asociados\n',
+        deleteError: const HasMovementsFailure(
+          'No puedes eliminar una tarjeta con movimientos asociados',
+        ),
       );
 
       // Instead of a dead-end message, the user is offered to settle & archive.
@@ -120,10 +107,28 @@ void main() {
     },
   );
 
-  testWidgets('clean delete (204) invalidates the items list (refresh)', (
+  testWidgets(
+    'delete failing for another reason shows the generic error snackbar and '
+    'does NOT invalidate the items list',
+    (tester) async {
+      final result = await _pumpAndDelete(
+        tester,
+        deleteError: const NetworkFailure('sin conexion'),
+      );
+
+      expect(
+        find.text('No se pudo eliminar el ítem. Intenta de nuevo.'),
+        findsOneWidget,
+      );
+      expect(find.text('La tarjeta tiene movimientos'), findsNothing);
+      expect(result.itemFetches, 1);
+    },
+  );
+
+  testWidgets('clean delete invalidates the items list (refresh)', (
     tester,
   ) async {
-    final result = await _pumpAndDelete(tester, deleteStatusCode: 204);
+    final result = await _pumpAndDelete(tester);
 
     // No error SnackBar.
     expect(

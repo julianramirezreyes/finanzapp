@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:dio/dio.dart';
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
@@ -1655,19 +1655,18 @@ class _VaultItemCardState extends ConsumerState<_VaultItemCard> {
         // Only refresh the list when the server actually deleted the item.
         ref.invalidate(vaultItemsProvider(accountId));
         ref.invalidate(vaultDebtSummaryProvider(accountId));
-      } on DioException catch (e) {
+      } on HasMovementsFailure {
         if (!context.mounted) return;
-        if (e.response?.statusCode == 409) {
-          // The card has movements, so it cannot be hard-deleted without losing
-          // history. Offer to settle its debt (no cash moved) and archive it.
-          await _offerSettleAndArchive(context, accountId, itemId);
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('No se pudo eliminar el ítem. Intenta de nuevo.'),
-            ),
-          );
-        }
+        // The card has movements, so it cannot be hard-deleted without losing
+        // history. Offer to settle its debt (no cash moved) and archive it.
+        await _offerSettleAndArchive(context, accountId, itemId);
+      } on DataFailure {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo eliminar el ítem. Intenta de nuevo.'),
+          ),
+        );
       }
     }
   }
