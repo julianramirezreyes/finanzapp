@@ -24,11 +24,14 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
             where n.nspname = 'public'
               and p.proname in ('fz_is_active_member', 'fz_is_household_party', 'fz_owns_account', 'fz_owns_vault_item')),
   4, 'the 4 authz helpers exist');
+-- RLS-5: every SECURITY DEFINER fz_* function pins search_path; the four helpers are also STABLE.
+-- (Later fz_* migrations add volatile RPCs and trigger functions, so STABLE is checked per helper.)
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'public' and p.proname like 'fz\_%'
-              and not (p.prosecdef and p.provolatile = 's'
-                       and p.proconfig @> array['search_path=""'])),
-  0, 'every fz_* function is SECURITY DEFINER, STABLE and has search_path pinned to empty');
+              and ((p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false))
+                or (p.proname in ('fz_is_active_member', 'fz_is_household_party', 'fz_owns_account', 'fz_owns_vault_item')
+                    and not (p.prosecdef and p.provolatile = 's')))),
+  0, 'every SECURITY DEFINER fz_* function has search_path pinned to empty; the 4 helpers are DEFINER and STABLE');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'public' and p.proname like 'fz\_%'
               and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('public', p.oid, 'execute'))),
