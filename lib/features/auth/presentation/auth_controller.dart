@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-final supabaseClientProvider = Provider<SupabaseClient>((ref) {
-  return Supabase.instance.client;
-});
+import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
+
+// Re-exported so existing importers of this file keep resolving the provider.
+export 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart'
+    show supabaseClientProvider;
 
 final authStateProvider = StreamProvider<AuthState>((ref) {
   return ref.watch(supabaseClientProvider).auth.onAuthStateChange;
