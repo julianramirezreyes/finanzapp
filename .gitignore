@@ -62,3 +62,6 @@ windows/flutter/ephemeral
 windows/flutter/generated_plugin_registrant.cc
 windows/flutter/generated_plugin_registrant.h
 windows/flutter/ephemeral_setup.ini
+
+# Local environment config (never commit)
+/env/local.json
