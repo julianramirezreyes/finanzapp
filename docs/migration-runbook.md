@@ -71,3 +71,31 @@ therefore a no-op in prod. Never run it with `db push`; mark it applied in the p
 `supabase migration repair --status applied 20250101000027` (T0.8). The down file lives in
 `supabase/rollback/` and is DANGEROUS (re-exposes data to the anon key); manual use only.
 Local has 18 finanzapp_* tables, prod 19 (finanzapp_schema_migrations); the migration loops dynamically.
+
+## New finanzapp_* table convention (T0.5, default privileges guard)
+
+Supabase default privileges grant `anon`/`authenticated` on every new `public` table (verified on the
+local stack: a fresh table is selectable by anon). The project BDJR is shared with other apps
+(mercapp_*, planning_web_*), so NO blanket `ALTER DEFAULT PRIVILEGES` is used.
+
+Convention: every migration that creates a `finanzapp_*` table MUST, in the same migration:
+
+```sql
+alter table public.finanzapp_<name> enable row level security;
+revoke all on public.finanzapp_<name> from anon, authenticated;
+```
+
+Enforced by pgTAP: `supabase/tests/00_lockdown.test.sql` (all existing tables) and
+`supabase/tests/01_new_table_guard.test.sql` (guard proven against a scratch table:
+catches a non-compliant table, passes a compliant one). Run `supabase db reset && supabase test db`.
+
+Optional read-only prod check (SQL Editor), to inspect default ACLs:
+
+```sql
+select defaclrole::regrole, defaclnamespace::regnamespace, defaclobjtype, defaclacl from pg_default_acl;
+```
+
+Option (b), NOT implemented, only if the user confirms after sharing that output and verifying that
+mercapp_* / planning_web_* do not rely on defaults: `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA
+public REVOKE ALL ON TABLES FROM anon, authenticated;` (affects only tables created by that role in
+the whole schema, including other apps' future tables).
