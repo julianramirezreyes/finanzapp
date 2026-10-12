@@ -198,3 +198,16 @@ select proname, prosecdef, proconfig, proacl from pg_proc where proname like 'fz
 select has_function_privilege('anon', 'public.fz_owns_account(uuid)', 'execute');          -- expect false
 select has_function_privilege('authenticated', 'public.fz_owns_account(uuid)', 'execute'); -- expect true
 ```
+
+## T0.7 Production backup (2026-10-12)
+
+Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
+
+| File | Size | Content | Check |
+|---|---|---|---|
+| `finanzapp_tables.dump` | ~263 KB | `pg_dump -Fc -t 'public.finanzapp_*'` (schema + data) | `pg_restore --list` shows 19 `TABLE DATA` entries |
+| `schema_public.sql` | ~102 KB | `pg_dump --schema-only --schema=public` (tables, functions, triggers; includes other apps' objects in BDJR) | 35 `CREATE TABLE`, 13 functions, 0 errors, complete footer |
+
+Plan/backups availability: free plan, no dashboard backups or PITR, so manual dumps are the only safety net. Repeat this procedure before EVERY production apply (T7.3, C*.c) and once after the last migration (S.2/X2.1).
+
+Restore sketch (scratch DB only, never over production without a fresh dump): `pg_restore --no-owner -d <scratch> finanzapp_tables.dump`.
