@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/budgets_tab_harness.dart';
-import '../../support/fake_dio_adapter.dart';
+import '../../support/fakes/fake_budget_repository.dart';
 
 /// Call-site tests for `_showGoalDialog`'s own snapshot-building logic on
 /// BOTH tabs (design ADR-3): the explicit budgets-snapshot read
@@ -85,8 +85,7 @@ void main() {
       'immediately with no preview, save still works (ADR-3 fallback)', (
     tester,
   ) async {
-    final adapter = FakeDioAdapter(statusCode: 201, responseJson: const {});
-    final repo = BudgetRepository(buildFakeDio(adapter));
+    final repo = FakeBudgetRepository();
 
     await pumpBudgetsScope(
       tester,
@@ -137,7 +136,7 @@ void main() {
     // Save proceeds ungated: the dialog closes and the request reaches
     // the repository exactly as it would with a resolved preview.
     expect(find.widgetWithText(TextField, 'Nombre'), findsNothing);
-    expect(adapter.requests, hasLength(1));
+    expect(repo.created, hasLength(1));
   });
 
   testWidgets(
@@ -182,8 +181,7 @@ void main() {
     'immediately with no preview, save still works (ADR-3 fallback)',
     (tester) async {
       final household = fakeHousehold();
-      final adapter = FakeDioAdapter(statusCode: 201, responseJson: const {});
-      final repo = BudgetRepository(buildFakeDio(adapter));
+      final repo = FakeBudgetRepository();
 
       await pumpBudgetsScope(
         tester,
@@ -227,7 +225,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(TextField, 'Nombre'), findsNothing);
-      expect(adapter.requests, hasLength(1));
+      expect(repo.created, hasLength(1));
     },
   );
 }

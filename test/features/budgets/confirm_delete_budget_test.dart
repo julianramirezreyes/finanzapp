@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
@@ -7,9 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/fakes/fake_budget_repository.dart';
+
 /// Records every deleteBudget call so the test can assert (or assert absence).
-class _FakeBudgetRepository extends BudgetRepository {
-  _FakeBudgetRepository() : super(Dio());
+class _FakeBudgetRepository extends FakeBudgetRepository {
+  _FakeBudgetRepository();
 
   final List<String> deletedIds = <String>[];
 

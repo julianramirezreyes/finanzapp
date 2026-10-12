@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
 
@@ -104,8 +105,8 @@ Future<BudgetReorderResult> executeBudgetReorder({
     return BudgetReorderResult.success(
       List<Budget>.unmodifiable(await refreshCanonical()),
     );
-  } on BudgetRepositoryFailure catch (failure) {
-    if (!failure.isConflict) {
+  } on DataFailure catch (failure) {
+    if (failure is! ConflictFailure) {
       return BudgetReorderResult.failure(initial, isConflict: false);
     }
 
@@ -125,8 +126,6 @@ Future<BudgetReorderResult> executeBudgetReorder({
       return BudgetReorderResult.success(
         List<Budget>.unmodifiable(await refreshCanonical()),
       );
-    } on BudgetRepositoryFailure {
-      return BudgetReorderResult.failure(refreshed, isConflict: true);
     } catch (_) {
       return BudgetReorderResult.failure(refreshed, isConflict: true);
     }

@@ -1,9 +1,10 @@
-import 'package:dio/dio.dart';
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'dart:async';
 
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
+import 'package:finanzapp_v2/features/budgets/data/http_budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/household_budget_tab.dart';
@@ -17,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/budgets_tab_harness.dart';
 import '../../support/fake_dio_adapter.dart';
+import '../../support/fakes/fake_budget_repository.dart';
 
 Budget _budget(String id, int displayOrder) => Budget(
   id: id,
@@ -27,8 +29,8 @@ Budget _budget(String id, int displayOrder) => Budget(
   displayOrder: displayOrder,
 );
 
-class _DelayedHouseholdRepository extends BudgetRepository {
-  _DelayedHouseholdRepository(this.gate) : super(Dio());
+class _DelayedHouseholdRepository extends FakeBudgetRepository {
+  _DelayedHouseholdRepository(this.gate);
 
   final Completer<void> gate;
   final List<String?> scopes = [];
@@ -45,8 +47,8 @@ class _DelayedHouseholdRepository extends BudgetRepository {
   }
 }
 
-class _ScriptedHouseholdRepository extends BudgetRepository {
-  _ScriptedHouseholdRepository(this._steps) : super(Dio());
+class _ScriptedHouseholdRepository extends FakeBudgetRepository {
+  _ScriptedHouseholdRepository(this._steps);
 
   final List<FutureOr<void> Function(List<Budget>)> _steps;
   final List<String?> scopes = [];
@@ -127,7 +129,7 @@ List<String> _visibleIds(WidgetTester tester) => tester
 void main() {
   test('household reorder sends the captured household scope', () async {
     final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-    final repository = BudgetRepository(buildFakeDio(adapter));
+    final repository = HttpBudgetRepository(buildFakeDio(adapter));
 
     await repository.reorderBudgets([
       _budget('b', 1),
@@ -229,7 +231,7 @@ void main() {
       final repository = _ScriptedHouseholdRepository([
         (_) async {
           source.value = [_budget('b', 4), _budget('a', 9)];
-          throw BudgetRepositoryFailure(statusCode: 409);
+          throw ConflictFailure('stale');
         },
         (_) async {
           source.value = [_budget('a', 0), _budget('b', 1)];
@@ -265,9 +267,9 @@ void main() {
       final repository = _ScriptedHouseholdRepository([
         (_) async {
           source.value = [_budget('b', 0), _budget('a', 1)];
-          throw BudgetRepositoryFailure(statusCode: 409);
+          throw ConflictFailure('stale');
         },
-        (_) async => throw BudgetRepositoryFailure(statusCode: 409),
+        (_) async => throw ConflictFailure('stale'),
       ]);
       await _pumpHouseholdReorderTab(
         tester,
@@ -294,7 +296,7 @@ void main() {
       final household = fakeHousehold(id: 'house-failure');
       final source = _MutableBudgets([_budget('a', 0), _budget('b', 1)]);
       final repository = _ScriptedHouseholdRepository([
-        (_) async => throw BudgetRepositoryFailure(statusCode: 500),
+        (_) async => throw UnknownFailure('boom'),
       ]);
       await _pumpHouseholdReorderTab(
         tester,

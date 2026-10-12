@@ -1,4 +1,5 @@
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
+import 'package:finanzapp_v2/features/budgets/data/http_budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/widgets/budget_form_dialog.dart';
 import 'package:flutter/material.dart';
@@ -15,7 +16,7 @@ Future<FakeDioAdapter> _pumpCreateHost(
   required String? householdId,
 }) async {
   final adapter = FakeDioAdapter(statusCode: 201, responseJson: const {});
-  final repo = BudgetRepository(buildFakeDio(adapter));
+  final repo = HttpBudgetRepository(buildFakeDio(adapter));
 
   await tester.pumpWidget(
     ProviderScope(

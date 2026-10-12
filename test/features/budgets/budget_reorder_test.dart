@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
+import 'package:finanzapp_v2/features/budgets/data/http_budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/personal_budget_tab.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/budgets_tab_harness.dart';
 import '../../support/fake_dio_adapter.dart';
+import '../../support/fakes/fake_budget_repository.dart';
 
 Budget _budget(String id, int displayOrder, {double currentAmount = 0}) =>
     Budget(
@@ -28,8 +30,8 @@ Budget _budget(String id, int displayOrder, {double currentAmount = 0}) =>
       currentAmount: currentAmount,
     );
 
-class _RecordingRepository extends BudgetRepository {
-  _RecordingRepository(this._responses) : super(Dio());
+class _RecordingRepository extends FakeBudgetRepository {
+  _RecordingRepository(this._responses);
 
   final List<Object?> _responses;
   final List<List<Budget>> requests = [];
@@ -45,8 +47,8 @@ class _RecordingRepository extends BudgetRepository {
   }
 }
 
-class _DelayedRecordingRepository extends BudgetRepository {
-  _DelayedRecordingRepository(this.gate) : super(Dio());
+class _DelayedRecordingRepository extends FakeBudgetRepository {
+  _DelayedRecordingRepository(this.gate);
 
   final Completer<void> gate;
   final List<List<Budget>> requests = [];
@@ -67,8 +69,8 @@ class _MutableBudgets {
   List<Budget> value;
 }
 
-class _ScriptedRepository extends BudgetRepository {
-  _ScriptedRepository(this._steps) : super(Dio());
+class _ScriptedRepository extends FakeBudgetRepository {
+  _ScriptedRepository(this._steps);
 
   final List<FutureOr<void> Function(List<Budget>)> _steps;
   final List<List<Budget>> requests = [];
@@ -125,7 +127,7 @@ void main() {
     'reorder payload keeps immutable server expected_order values with the new order',
     () async {
       final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-      final repository = BudgetRepository(buildFakeDio(adapter));
+      final repository = HttpBudgetRepository(buildFakeDio(adapter));
       final orderedAfterDrag = [_budget('goal-2', 1), _budget('goal-1', 0)];
 
       await repository.reorderBudgets(orderedAfterDrag);
@@ -138,61 +140,40 @@ void main() {
     },
   );
 
-  test(
-    'reorder failure preserves typed HTTP status and response body',
-    () async {
-      final repository = BudgetRepository(
-        buildFakeDio(
-          FakeDioAdapter(
-            statusCode: 409,
-            responseText: 'budget reorder: stale state',
-          ),
+  test('reorder 409 surfaces as ConflictFailure with the server message', () async {
+    final repository = HttpBudgetRepository(
+      buildFakeDio(
+        FakeDioAdapter(
+          statusCode: 409,
+          responseText: 'budget reorder: stale state',
         ),
-      );
+      ),
+    );
 
-      await expectLater(
-        repository.reorderBudgets([_budget('goal-1', 0)]),
-        throwsA(
-          isA<BudgetRepositoryFailure>()
-              .having((failure) => failure.statusCode, 'status code', 409)
-              .having(
-                (failure) => failure.responseBody,
-                'response body',
-                'budget reorder: stale state',
-              )
-              .having(
-                (failure) => failure.isConflict,
-                'conflict classification',
-                isTrue,
-              ),
+    await expectLater(
+      repository.reorderBudgets([_budget('goal-1', 0)]),
+      throwsA(
+        isA<ConflictFailure>().having(
+          (failure) => failure.message,
+          'message',
+          'budget reorder: stale state',
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 
-  test(
-    'non-409 reorder failure is not classified as a stale conflict',
-    () async {
-      final repository = BudgetRepository(
-        buildFakeDio(
-          FakeDioAdapter(statusCode: 500, responseText: 'server error'),
-        ),
-      );
+  test('non-409 reorder failure is not classified as a stale conflict', () async {
+    final repository = HttpBudgetRepository(
+      buildFakeDio(
+        FakeDioAdapter(statusCode: 500, responseText: 'server error'),
+      ),
+    );
 
-      await expectLater(
-        repository.reorderBudgets([_budget('goal-1', 0)]),
-        throwsA(
-          isA<BudgetRepositoryFailure>()
-              .having((failure) => failure.statusCode, 'status code', 500)
-              .having(
-                (failure) => failure.isConflict,
-                'conflict classification',
-                isFalse,
-              ),
-        ),
-      );
-    },
-  );
+    await expectLater(
+      repository.reorderBudgets([_budget('goal-1', 0)]),
+      throwsA(allOf(isA<DataFailure>(), isNot(isA<ConflictFailure>()))),
+    );
+  });
 
   test(
     'reorder retries exactly once from fresh canonical stable IDs',
@@ -205,7 +186,7 @@ void main() {
         _budget('a', 2),
       ];
       final repository = _RecordingRepository([
-        BudgetRepositoryFailure(statusCode: 409, responseBody: 'stale'),
+        ConflictFailure('stale'),
         null,
       ]);
       var refreshes = 0;
@@ -251,8 +232,8 @@ void main() {
     final initial = [_budget('a', 0), _budget('b', 1)];
     final refreshed = [_budget('b', 0), _budget('a', 1)];
     final repository = _RecordingRepository([
-      BudgetRepositoryFailure(statusCode: 409),
-      BudgetRepositoryFailure(statusCode: 500),
+      ConflictFailure('stale'),
+      UnknownFailure('boom'),
     ]);
 
     final result = await executeBudgetReorder(
@@ -277,7 +258,7 @@ void main() {
     () async {
       final initial = [_budget('a', 0), _budget('b', 1)];
       final repository = _RecordingRepository([
-        BudgetRepositoryFailure(statusCode: 409),
+        ConflictFailure('stale'),
       ]);
 
       final result = await executeBudgetReorder(
@@ -302,7 +283,7 @@ void main() {
   test('non-conflict failure does not refresh or retry', () async {
     final initial = [_budget('a', 0), _budget('b', 1)];
     final repository = _RecordingRepository([
-      BudgetRepositoryFailure(statusCode: 500),
+      UnknownFailure('boom'),
     ]);
     var refreshes = 0;
 
@@ -502,8 +483,8 @@ void main() {
     (tester) async {
       final source = _MutableBudgets([_budget('a', 0), _budget('b', 1)]);
       final repository = _ScriptedRepository([
-        (_) async => throw BudgetRepositoryFailure(statusCode: 409),
-        (_) async => throw BudgetRepositoryFailure(statusCode: 500),
+        (_) async => throw ConflictFailure('stale'),
+        (_) async => throw UnknownFailure('boom'),
       ]);
       await _pumpReorderTab(tester, source: source, repository: repository);
 
@@ -527,7 +508,7 @@ void main() {
   ) async {
     final source = _MutableBudgets([_budget('a', 0), _budget('b', 1)]);
     final repository = _ScriptedRepository([
-      (_) async => throw BudgetRepositoryFailure(statusCode: 500),
+      (_) async => throw UnknownFailure('boom'),
     ]);
     await _pumpReorderTab(tester, source: source, repository: repository);
 
