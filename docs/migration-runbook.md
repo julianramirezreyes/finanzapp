@@ -211,3 +211,13 @@ Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.
 Plan/backups availability: free plan, no dashboard backups or PITR, so manual dumps are the only safety net. Repeat this procedure before EVERY production apply (T7.3, C*.c) and once after the last migration (S.2/X2.1).
 
 Restore sketch (scratch DB only, never over production without a fresh dump): `pg_restore --no-owner -d <scratch> finanzapp_tables.dump`.
+
+## Production apply log
+
+| Version | Date | Applied via | Backup | Verification |
+|---|---|---|---|---|
+| 20250101000027 (fz_rls_lockdown) | 2026-10-12 | SQL Editor, by hand (equivalent statements, before the file existed) | n/a (grants/RLS only, reversible) | 19/19 tables RLS on, 0 anon/authenticated grants; 10 functions EXECUTE revoked (10/10 false) |
+| 20250101000028 (fz_error_codes) | 2026-10-12 | Supabase MCP `execute_sql` (first attempt timed out and did NOT apply; checked, then retried) | `~/backups/finanzapp/2026-10-12/` (taken before) | `check_period_locked` has FZ423, `check_single_active_household` has FZ409; anon/authenticated still cannot execute them |
+| 20250101000029 (fz_authz_helpers) | 2026-10-12 | Supabase MCP `execute_sql` | same backup | 4 `fz_*` functions: SECURITY DEFINER, `search_path=""`, STABLE, anon=false, authenticated=true, no PUBLIC grant |
+
+Note: `supabase_migrations` history in production is EMPTY (the Go runner kept its own `finanzapp_schema_migrations`). Applied via `execute_sql`, so no history rows were written; T0.8 (`migration repair`) is bookkeeping only.
