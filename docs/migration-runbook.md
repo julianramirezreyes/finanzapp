@@ -184,3 +184,17 @@ Go-compat analysis (why the live API keeps its behavior): `handlers/errors.go ma
 user-visible 400 for locked periods comes from Go's service-layer pre-check (`transaction_service.go`,
 `ErrValidation`) which runs before the trigger and is untouched. `FZ409` for households likewise surfaces as
 the same generic error as before. No Go code or message matching depends on `P0001` or the message text.
+
+## fz_authz_helpers (20250101000029, T7.2) - local only until T7.3
+
+`fz_is_active_member`, `fz_is_household_party`, `fz_owns_account`, `fz_owns_vault_item` (SECURITY DEFINER, STABLE,
+`search_path=''`, EXECUTE for `authenticated` only). Down file: `supabase/rollback/20250101000029_fz_authz_helpers.down.sql`.
+
+Production verification (T7.3, run by the user after applying 028 + 029, read-only):
+
+```sql
+select proname, prosecdef, proconfig, proacl from pg_proc where proname like 'fz\_%' and pronamespace = 'public'::regnamespace;
+-- expect 4 rows: prosecdef = t, proconfig contains search_path="", proacl has no '=X' (PUBLIC) and no anon entry
+select has_function_privilege('anon', 'public.fz_owns_account(uuid)', 'execute');          -- expect false
+select has_function_privilege('authenticated', 'public.fz_owns_account(uuid)', 'execute'); -- expect true
+```
