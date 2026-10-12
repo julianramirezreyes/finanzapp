@@ -1,5 +1,3 @@
-import 'package:dio/dio.dart';
-import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/domain/account.dart';
 import 'package:finanzapp_v2/features/automation/data/automation_repository.dart';
@@ -18,14 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
-import '../../support/fake_dio_adapter.dart';
-
-class _FixedDioNotifier extends DioClientNotifier {
-  _FixedDioNotifier(this._dio);
-  final Dio _dio;
-  @override
-  Dio build() => _dio;
-}
+import '../../support/fakes/fake_automation_repository.dart';
 
 Account _account(String id, String name) =>
     Account(id: id, name: name, type: 'cash', balance: 500000, currency: 'COP');
@@ -58,8 +49,7 @@ void main() {
       final historyArgs = (month: DateTime.now().month, year: DateTime.now().year);
       const snapshotArgs = (householdId: 'hh-1', year: 2026, month: 6);
 
-      final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-      final dio = buildFakeDio(adapter);
+      final automationRepo = FakeAutomationRepository();
 
       var dashboardFetches = 0;
       var accountsFetches = 0;
@@ -73,7 +63,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            dioProvider.overrideWith(() => _FixedDioNotifier(dio)),
+            automationRepositoryProvider.overrideWithValue(automationRepo),
             allRecurringPaymentsProvider.overrideWith((ref) async {
               allRecurringFetches++;
               return [_duePayment('rp-1')];
@@ -148,10 +138,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The execute call must have been issued.
-      final posts = adapter.requests.where(
-        (r) => r.method == 'POST' && r.path.contains('/automation/execute/'),
-      );
-      expect(posts, isNotEmpty, reason: 'execute payment issued');
+      expect(automationRepo.executed, ['rp-1'], reason: 'execute payment issued');
 
       // The full tx effect set must be invalidated → recomputed.
       expect(dashboardFetches, greaterThan(1), reason: 'dashboard stale today');

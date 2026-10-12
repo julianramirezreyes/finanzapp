@@ -1,4 +1,4 @@
-import 'package:finanzapp_v2/features/automation/data/automation_repository.dart';
+import 'package:finanzapp_v2/features/automation/data/http_automation_repository.dart';
 import 'package:finanzapp_v2/features/automation/domain/recurring_payment.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -39,13 +39,13 @@ Map<String, dynamic> _responseJson() => {
     };
 
 void main() {
-  group('AutomationRepository date serialization (UTC offset)', () {
+  group('HttpAutomationRepository date serialization (UTC offset)', () {
     test(
       'Scenario 3a.2: creating a payment serializes start_date and next_date with Z',
       () async {
         final adapter =
             FakeDioAdapter(statusCode: 201, responseJson: _responseJson());
-        final repo = AutomationRepository(buildFakeDio(adapter));
+        final repo = HttpAutomationRepository(buildFakeDio(adapter));
 
         await repo.createPayment(_localDatedPayment());
 
@@ -73,7 +73,7 @@ void main() {
       () async {
         final adapter =
             FakeDioAdapter(statusCode: 200, responseJson: _responseJson());
-        final repo = AutomationRepository(buildFakeDio(adapter));
+        final repo = HttpAutomationRepository(buildFakeDio(adapter));
 
         await repo.updatePayment(_localDatedPayment(id: 'rp-9'));
 

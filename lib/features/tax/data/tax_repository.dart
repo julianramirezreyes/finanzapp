@@ -1,10 +1,19 @@
-import 'package:dio/dio.dart';
+import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/network/dio_client.dart';
+import 'package:finanzapp_v2/features/tax/data/http_tax_repository.dart';
+import 'package:finanzapp_v2/features/tax/domain/tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/domain/tax_status.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+export 'package:finanzapp_v2/features/tax/domain/tax_repository.dart';
+
 final taxRepositoryProvider = Provider<TaxRepository>((ref) {
-  return TaxRepository(ref.watch(dioProvider));
+  return switch (ref.watch(dataSourceFlagsProvider).of(RepoKey.tax)) {
+    DataSource.http => HttpTaxRepository(ref.watch(dioProvider)),
+    DataSource.supabase => throw UnimplementedError(
+      'SupabaseTaxRepository is not implemented yet (C7)',
+    ),
+  };
 });
 
 final taxStatusProvider = FutureProvider.family<TaxStatus, int>((
@@ -13,29 +22,3 @@ final taxStatusProvider = FutureProvider.family<TaxStatus, int>((
 ) async {
   return ref.watch(taxRepositoryProvider).getTaxStatus(year);
 });
-
-class TaxRepository {
-  final Dio _dio;
-
-  TaxRepository(this._dio);
-
-  Future<TaxStatus> getTaxStatus(int year) async {
-    try {
-      final response = await _dio.get(
-        '/tax/status',
-        queryParameters: {'year': year},
-      );
-      return TaxStatus.fromJson(response.data);
-    } catch (e) {
-      throw Exception('Failed to fetch tax status: $e');
-    }
-  }
-
-  Future<void> updateUvtValue(int year, double newValue) async {
-    try {
-      await _dio.put('/tax/uvt', data: {'year': year, 'uvt_value': newValue});
-    } catch (e) {
-      throw Exception('Failed to update UVT value: $e');
-    }
-  }
-}

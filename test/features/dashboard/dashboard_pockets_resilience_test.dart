@@ -1,38 +1,21 @@
-import 'package:dio/dio.dart';
 import 'package:finanzapp_v2/features/accounts/data/account_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/account.dart';
 import 'package:finanzapp_v2/features/accounts/domain/pocket.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:finanzapp_v2/features/history/data/history_repository.dart';
-import 'package:finanzapp_v2/features/history/domain/personal_history_summary.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fakes/fake_account_repository.dart';
+import '../../support/fakes/fake_history_repository.dart';
 import '../../support/fakes/fake_pocket_repository.dart';
-
-final _dummyDio = Dio();
 
 Account _account(String id, String name) =>
     Account(id: id, name: name, type: 'cash', balance: 100000, currency: 'COP');
 
 Pocket _pocket(String id, String accountId, double balance) =>
     Pocket(id: id, accountId: accountId, name: 'Ahorro', balance: balance);
-
-class _FakeHistoryRepository extends HistoryRepository {
-  _FakeHistoryRepository() : super(_dummyDio);
-  @override
-  Future<YearlySummary> getYearlySummary({int? year}) async => YearlySummary(
-    totalIncome: 0,
-    totalExpense: 0,
-    balance: 0,
-    personalIncome: 0,
-    personalExpense: 0,
-    householdIncome: 0,
-    householdExpense: 0,
-  );
-}
 
 void main() {
   test(
@@ -64,7 +47,7 @@ void main() {
               },
             ),
           ),
-          historyRepositoryProvider.overrideWithValue(_FakeHistoryRepository()),
+          historyRepositoryProvider.overrideWithValue(FakeHistoryRepository()),
         ],
       );
       addTearDown(container.dispose);

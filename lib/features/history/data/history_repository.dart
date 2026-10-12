@@ -1,41 +1,16 @@
-import 'package:dio/dio.dart';
+import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/network/dio_client.dart';
-import 'package:finanzapp_v2/features/history/domain/personal_history_summary.dart';
+import 'package:finanzapp_v2/features/history/data/http_history_repository.dart';
+import 'package:finanzapp_v2/features/history/domain/history_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+export 'package:finanzapp_v2/features/history/domain/history_repository.dart';
+
 final historyRepositoryProvider = Provider<HistoryRepository>((ref) {
-  return HistoryRepository(ref.watch(dioProvider));
+  return switch (ref.watch(dataSourceFlagsProvider).of(RepoKey.history)) {
+    DataSource.http => HttpHistoryRepository(ref.watch(dioProvider)),
+    DataSource.supabase => throw UnimplementedError(
+      'SupabaseHistoryRepository is not implemented yet (C8)',
+    ),
+  };
 });
-
-class HistoryRepository {
-  final Dio _dio;
-
-  HistoryRepository(this._dio);
-
-  Future<PersonalHistorySummary> getPersonalHistory({
-    int? month,
-    int? year,
-  }) async {
-    try {
-      final response = await _dio.get(
-        '/history/personal',
-        queryParameters: {'month': month, 'year': year},
-      );
-      return PersonalHistorySummary.fromJson(response.data);
-    } catch (e) {
-      throw Exception('Failed to fetch personal history: $e');
-    }
-  }
-
-  Future<YearlySummary> getYearlySummary({int? year}) async {
-    try {
-      final response = await _dio.get(
-        '/history/yearly-summary',
-        queryParameters: year != null ? {'year': year} : null,
-      );
-      return YearlySummary.fromJson(response.data);
-    } catch (e) {
-      throw Exception('Failed to fetch yearly summary: $e');
-    }
-  }
-}
