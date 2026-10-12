@@ -140,3 +140,35 @@ Decisions and notes for C1.a:
   query 1 right before applying C1.a (C1.c) and reconcile then.
 - The optional third check from the task text (auth users without a `finanzapp_users` row) and the
   prod-vs-local schema diff were not run here; the backfill in C1.a covers the former and S.2 the latter.
+
+## Cutover gate checklist (T6.3, spec SDA-5 / RLS-7 / SDA-2)
+
+A repository group MUST NOT have its default flipped from `http` to `supabase` unless every item below is checked
+with evidence. The flip is its own commit (`feat(<area>): default <area> repository to supabase`), made by editing
+`DataSourceFlags._defaults`. Record the evidence (command output, dates, backup path) in the "Production apply log".
+
+### Test harness layers
+
+| Layer | Command | Runs in default `flutter test` | Purpose |
+| --- | --- | --- | --- |
+| pgTAP | `supabase db reset && supabase test db` | no (needs local Docker stack) | RLS, RPC, trigger and catalog behavior |
+| Transport | `flutter test test/features test/core` | yes | Supabase impl against `FakeSupabaseHttp` (`test/support/fake_supabase_http.dart`): exact method, path, query, body, error mapping |
+| Contract | `flutter test test/contract` | yes | One shared suite per repository, run against every implementation |
+| Live | `flutter test test_live` with credentials from the environment or `--dart-define` | no (never) | Real local stack with two users; never reads committed secrets |
+
+A contract variant whose Supabase implementation does not exist yet is registered as a pending driver and
+reported as skipped (`~N` in the test output). A skipped Supabase variant counts as NOT green for this gate.
+
+### Checklist per repository group (copy into the flip commit body or the apply log)
+
+1. [ ] Supabase migration (policies, grants, RPCs) written RED-first with pgTAP; `supabase db reset && supabase test db` green, output recorded.
+2. [ ] Rollback file exists in `supabase/rollback/` for the migration.
+3. [ ] Supabase repository implemented; transport tests green with `FakeSupabaseHttp`.
+4. [ ] Shared contract suite for the repository is green against the Supabase driver (no skipped Supabase variant), including error cases: conflict (409), period closed, has movements, forbidden, validation.
+5. [ ] Live suite green locally (`flutter test test_live`), run by the user against the local stack.
+6. [ ] [PROD] Backup taken and stored outside the repos; migration applied in production with explicit user confirmation; verification queries run and recorded (RLS-7: nothing is flipped before the RLS/RPC migration is live).
+7. [ ] [USER] Android smoke test with `--dart-define=FZ_DS_<KEY>=supabase` completed; scenarios listed in the C-phase task passed.
+8. [ ] Full `flutter test` and `flutter analyze` green on the flip commit (no new analyzer findings).
+9. [ ] Flip is a separate commit touching only the default for this group; other groups remain independent.
+
+Rollback of a flip: revert the flip commit, or build with `--dart-define=FZ_DS_<KEY>=http`. No data migration is needed.
