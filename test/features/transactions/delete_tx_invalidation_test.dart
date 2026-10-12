@@ -1,5 +1,4 @@
-import 'package:dio/dio.dart';
-import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
+import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/account.dart';
@@ -15,14 +14,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
-import '../../support/fake_dio_adapter.dart';
+import '../../support/fakes/fake_transaction_repository.dart';
 
-class _FixedDioNotifier extends DioClientNotifier {
-  _FixedDioNotifier(this._dio);
-  final Dio _dio;
-  @override
-  Dio build() => _dio;
-}
 
 Account _account(String id, String name) =>
     Account(id: id, name: name, type: 'cash', balance: 100000, currency: 'COP');
@@ -67,8 +60,7 @@ void main() {
       const snapshotArgs = (householdId: 'hh-1', year: 2026, month: 6);
       const debtArg = 'acc-1';
 
-      final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-      final dio = buildFakeDio(adapter);
+      final txRepo = FakeTransactionRepository();
 
       var dashboardFetches = 0;
       var budgetsFetches = 0;
@@ -80,7 +72,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            dioProvider.overrideWith(() => _FixedDioNotifier(dio)),
+            transactionRepositoryProvider.overrideWithValue(txRepo),
             accountsListProvider.overrideWith(
               (ref) async => [_account('acc-1', 'Efectivo')],
             ),
@@ -151,8 +143,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The DELETE must have been issued.
-      final deletes = adapter.requests.where((r) => r.method == 'DELETE');
-      expect(deletes, isNotEmpty, reason: 'delete request issued');
+      expect(txRepo.deleted, isNotEmpty, reason: 'delete request issued');
 
       // The full effect set must be invalidated → recomputed.
       expect(dashboardFetches, greaterThan(1), reason: 'dashboard stale today');

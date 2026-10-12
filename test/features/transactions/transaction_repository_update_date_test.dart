@@ -1,4 +1,4 @@
-import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
+import 'package:finanzapp_v2/features/transactions/data/http_transaction_repository.dart';
 import 'package:finanzapp_v2/features/transactions/domain/transaction.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,12 +23,12 @@ Transaction _localDatedTransaction({String id = 'tx-1'}) {
 }
 
 void main() {
-  group('TransactionRepository.updateTransaction (date UTC offset)', () {
+  group('HttpTransactionRepository.updateTransaction (date UTC offset)', () {
     test(
       'Scenario 3a.1: editing a transaction serializes date with Z offset',
       () async {
         final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-        final repo = TransactionRepository(buildFakeDio(adapter));
+        final repo = HttpTransactionRepository(buildFakeDio(adapter));
 
         await repo.updateTransaction(_localDatedTransaction(id: 'tx-42'));
 
@@ -50,7 +50,7 @@ void main() {
       'Scenario 3a.6 (regression): creating a transaction keeps date with Z',
       () async {
         final adapter = FakeDioAdapter(statusCode: 201, responseJson: {});
-        final repo = TransactionRepository(buildFakeDio(adapter));
+        final repo = HttpTransactionRepository(buildFakeDio(adapter));
 
         await repo.createTransaction(
           accountId: 'acc-1',

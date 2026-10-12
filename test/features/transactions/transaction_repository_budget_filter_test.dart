@@ -1,4 +1,5 @@
 import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
+import 'package:finanzapp_v2/features/transactions/data/http_transaction_repository.dart';
 import 'package:finanzapp_v2/features/transactions/data/transactions_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,10 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/fake_dio_adapter.dart';
 
 void main() {
-  group('TransactionRepository.getTransactions budget filter', () {
+  group('HttpTransactionRepository.getTransactions budget filter', () {
     test('sends budget_id as a query parameter when given', () async {
       final adapter = FakeDioAdapter(statusCode: 200, responseList: []);
-      final repo = TransactionRepository(buildFakeDio(adapter));
+      final repo = HttpTransactionRepository(buildFakeDio(adapter));
 
       await repo.getTransactions(budgetId: 'goal-42');
 
@@ -21,7 +22,7 @@ void main() {
 
     test('omits budget_id when not given', () async {
       final adapter = FakeDioAdapter(statusCode: 200, responseList: []);
-      final repo = TransactionRepository(buildFakeDio(adapter));
+      final repo = HttpTransactionRepository(buildFakeDio(adapter));
 
       await repo.getTransactions();
 
@@ -36,7 +37,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           transactionRepositoryProvider.overrideWithValue(
-            TransactionRepository(buildFakeDio(adapter)),
+            HttpTransactionRepository(buildFakeDio(adapter)),
           ),
         ],
       );

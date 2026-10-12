@@ -1,5 +1,4 @@
-import 'package:dio/dio.dart';
-import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
+import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
@@ -12,14 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../support/fake_dio_adapter.dart';
+import '../../support/fakes/fake_transaction_repository.dart';
 
-class _FixedDioNotifier extends DioClientNotifier {
-  _FixedDioNotifier(this._dio);
-  final Dio _dio;
-  @override
-  Dio build() => _dio;
-}
 
 VaultItem _creditCard(String id, String accountId, String title) => VaultItem(
       id: id,
@@ -60,8 +53,7 @@ void main() {
 
       _ignoreBenignListTileAssertion();
 
-      final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-      final dio = buildFakeDio(adapter);
+      final txRepo = FakeTransactionRepository();
 
       var dashboardFetches = 0;
       var cardsFetches = 0;
@@ -70,7 +62,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            dioProvider.overrideWith(() => _FixedDioNotifier(dio)),
+            transactionRepositoryProvider.overrideWithValue(txRepo),
             vaultItemsProvider(ownerAccountId).overrideWith(
               (ref) async => [
                 _creditCard(cardVaultId, ownerAccountId, 'Oro Card'),
@@ -142,10 +134,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The pay request must have been issued.
-      final payRequests = adapter.requests
-          .where((r) => r.path == '/transactions/pay-credit')
-          .toList();
-      expect(payRequests, hasLength(1));
+      expect(txRepo.payments, hasLength(1));
 
       // The owner debt summary must still recompute (pre-existing behavior).
       expect(ownerDebtFetches, greaterThan(1),

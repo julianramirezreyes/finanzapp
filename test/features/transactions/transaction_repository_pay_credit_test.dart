@@ -1,15 +1,15 @@
-import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
+import 'package:finanzapp_v2/features/transactions/data/http_transaction_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fake_dio_adapter.dart';
 
 void main() {
-  group('TransactionRepository.payCreditCard (new backend contract)', () {
+  group('HttpTransactionRepository.payCreditCard (new backend contract)', () {
     test(
       'sends vault_card_id (not credit_card_account_id) in the payload',
       () async {
         final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-        final repo = TransactionRepository(buildFakeDio(adapter));
+        final repo = HttpTransactionRepository(buildFakeDio(adapter));
 
         await repo.payCreditCard(
           vaultCardId: 'vault-card-123',
@@ -38,7 +38,7 @@ void main() {
 
     test('defaults the description when none is given', () async {
       final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-      final repo = TransactionRepository(buildFakeDio(adapter));
+      final repo = HttpTransactionRepository(buildFakeDio(adapter));
 
       await repo.payCreditCard(
         vaultCardId: 'vault-card-1',
