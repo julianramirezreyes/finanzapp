@@ -6,8 +6,9 @@ import 'data_failure.dart';
 ///
 /// A 409 is ambiguous on the wire (stale data vs. "card has movements"), so the
 /// call site that knows which one it can get passes [conflictIsHasMovements].
-/// A 400 becomes [PeriodClosedFailure] when the server message says the target
-/// period is settled or locked, otherwise [ValidationFailure].
+/// A 400 or 409 becomes [PeriodClosedFailure] when the server message says the
+/// target period is settled or locked; otherwise a 400 is a [ValidationFailure]
+/// and a 409 a [ConflictFailure].
 DataFailure mapDioError(Object error, {bool conflictIsHasMovements = false}) {
   if (error is! DioException) {
     return UnknownFailure('Ocurrió un error inesperado', cause: error);
@@ -53,6 +54,11 @@ DataFailure mapDioError(Object error, {bool conflictIsHasMovements = false}) {
           serverMessage ?? 'No se puede eliminar: tiene movimientos',
           cause: error,
         );
+      }
+      // Snapshot operations on a settled period answer 409 (transactions use
+      // 400), so the message decides before falling back to a plain conflict.
+      if (_mentionsClosedPeriod(serverMessage)) {
+        return PeriodClosedFailure(serverMessage!, cause: error);
       }
       return ConflictFailure(
         serverMessage ?? 'Los datos cambiaron. Actualiza e intenta de nuevo',

@@ -36,6 +36,28 @@ void main() {
       expect(mapDioError(_error(status: 409)), isA<ConflictFailure>());
     });
 
+    test('409 with a settled-period message -> PeriodClosedFailure', () {
+      // Go answers 409 (not 400) for snapshot operations on a settled period.
+      final failure = mapDioError(
+        _error(
+          status: 409,
+          data: {'error': 'El periodo está liquidado y no admite cambios'},
+        ),
+      );
+      expect(failure, isA<PeriodClosedFailure>());
+      expect(failure.message, 'El periodo está liquidado y no admite cambios');
+    });
+
+    test('409 settled-period message loses to the has-movements call site', () {
+      expect(
+        mapDioError(
+          _error(status: 409, data: {'error': 'periodo liquidado'}),
+          conflictIsHasMovements: true,
+        ),
+        isA<HasMovementsFailure>(),
+      );
+    });
+
     test('409 -> HasMovementsFailure when the call site says so', () {
       final failure = mapDioError(
         _error(status: 409, data: {'error': 'La tarjeta tiene movimientos'}),
