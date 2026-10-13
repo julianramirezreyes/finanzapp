@@ -43,23 +43,6 @@ void main() {
     expect(config, isA<HttpBudgetConfigRepository>());
   });
 
-  test('supabase flag is not implemented yet (guarded until C4)', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.budgets: 'supabase'},
-      ),
-    );
-    expect(
-      () => container.read(budgetRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-    expect(
-      () => container.read(budgetConfigRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-  });
-
   test('fakes implement the interfaces without a transport', () async {
     final BudgetRepository budget = FakeBudgetRepository();
     final BudgetConfigRepository config = FakeBudgetConfigRepository();
