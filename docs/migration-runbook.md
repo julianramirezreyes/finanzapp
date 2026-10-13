@@ -942,6 +942,188 @@ rollback;
 5. Go keeps working (postgres pooler role bypasses RLS; no table definition or trigger changed): with the existing app build open the vault, add and edit an item, view the debt summary and the assets list.
 6. C5.d smoke (after C5.b ships a build with `FZ_DS_VAULT=supabase FZ_DS_ASSETS=supabase`): add and edit a card and a secure item; open the vault debt view and compare with the Go build; delete a card WITHOUT movements; delete a card WITH movements (the settle-and-archive offer must appear), settle (debt goes to 0, cash balances unchanged), archive (card disappears, its movements stay); settle twice (second does nothing); create, edit and delete an asset and a negative-value attempt (must be refused).
 
+## fz_legacy_search_path and fz_recurring_payments (20250101000041, 20250101000042, C6.a) - local only until C6.c
+
+Local only. Ports `automation_service.go` / `automation_handler.go` and wraps the legacy SQL function `execute_recurring_payment` (migrations 008/019). `finanzapp_recurring_payments` already has RLS on and no grants (027); 042 adds ONE SELECT policy, column-level SELECT grants and SECURITY DEFINER RPCs (`search_path = ''`, identity only from `auth.uid()`, EXECUTE `authenticated` only). The client has NO direct INSERT/UPDATE/DELETE on the table (the accounts/vault pattern, chosen over direct writes with WITH CHECK: the same checks run inside the RPCs and the create/update checks need cross-table lookups).
+
+| Object | Kind | Go source |
+|---|---|---|
+| `execute_recurring_payment(uuid)` + `search_path = public, extensions, pg_temp` (041) | legacy function, metadata only, body byte-identical (md5 pinned in pgTAP 15), still SECURITY INVOKER and still not executable by clients | `ExecutePayment` |
+| `fz_pending_recurring_payments()` -> jsonb array | RPC, STABLE DEFINER | `GetPendingPayments` |
+| `fz_execute_recurring_payment(id)` -> uuid (new transaction id) | RPC wrapper around the legacy function | `ExecutePayment` |
+| `fz_create_recurring_payment(p jsonb)`, `fz_update_recurring_payment(id, p jsonb)` -> jsonb (Go JSON shape) | RPCs | `CreateRecurringPayment`, `UpdateRecurringPayment` |
+| `fz_delete_recurring_payment(id)` | RPC | `DeleteRecurringPayment` |
+| `fz_recurring_payment_to_json(row)`, `fz_recurring_payment_input(p jsonb, for_update bool)` | internal helpers, no client EXECUTE | - |
+| policy `fz_recurring_payments_select_own` (`user_id = auth.uid()`), 16 column SELECT grants | SELECT, `authenticated` | `GetAllPayments` (a plain select ordered by `next_execution_date`) |
+
+### Decisions to know
+
+- Why 041 exists: `execute_recurring_payment` uses unqualified table names and `uuid_generate_v4()` (schema `extensions` on Supabase). Called from a DEFINER RPC with `search_path = ''` it failed with `relation "finanzapp_recurring_payments" does not exist` (RED observed in pgTAP 15). The pin includes `extensions`: pinning only `public, pg_temp` would have broken the household branch (period creation) for BOTH Go and the RPC. The Go API resolves the same objects as before (its default path is `"$user", public, extensions`). `calculate_tax_status` (C7) and `sync_household_snapshot` (C9) are deliberately left to their phases.
+- The wrapper locks the payment row first (`FOR UPDATE`), so two concurrent executions serialize: the second re-reads the advanced next date and gets `FZ409` (checked with two real sessions, below). It then checks, in order: owned (else `FZ403`), active (else `FZ409`), due on the Bogota day (else `FZ409` with the next date in the message), account still owned (`FZ403`), household still an active membership (`FZ403`), budget still accessible (`FZ403`). For household payments it find-or-creates the period of the DUE month race-safely (`fz_tx_period_for`, `FZ423` if settled/locked, before anything is written) and finally calls the unchanged legacy function. Everything is one RPC call = one transaction: any failure (including the period trigger) leaves no transaction, no balance change and no next-date change.
+- Everything the legacy function does is kept: one `expense` transaction, category replaced by the linked budget's category, description `Pago Automático` when null, dated on the DUE date (migration 019), budget and household linked, balance debited by the existing trigger, next date + 1 month / 1 week / 1 year with plain Postgres interval arithmetic. Month ends therefore drift exactly like Go: Jan 31 -> Feb 28 -> Mar 28; Jan 31 2024 -> Feb 29 2024; Feb 29 2024 yearly -> Feb 28 2025. A payment overdue by several periods advances ONE step per execution and stays pending until caught up.
+- Create ignores `id`, `user_id`, `created_at`, `last_executed_at` and the sent `next_date` (next date starts at `start_date`), forces `is_active = true`, defaults the context to `personal`. Update is a full replace like Go (`next_date` and `is_active` come from the payload). Dates: an RFC 3339 instant becomes its UTC calendar date (what Go's `time.Time` -> DATE conversion did); a bare `YYYY-MM-DD` is also accepted. Amounts are rounded to 2 decimals (Dart doubles carry float noise) and must be > 0 and < 10^13.
+- Responses keep the Go JSON keys (`next_date`, RFC 3339 midnight-UTC dates, `amount` as a number). For the "all payments" list use a direct select with an alias: `select('*, next_date:next_execution_date')` (or map the column) ordered by `next_execution_date` ascending.
+
+### DECISIONS FOR THE USER (product semantics found while porting; the implemented default is Go parity)
+
+1. **Transaction date of an executed payment lands on the previous Bogota day.** The legacy function casts the due `DATE` to `timestamptz` using the session TimeZone, which is UTC on Supabase, so a payment due 2026-06-01 creates a transaction at `2026-06-01 00:00:00+00` = 2026-05-31 19:00 in Bogota. Any Bogota-based view (budget history, monthly summary, tax) therefore files a payment due on the 1st under the previous month, while the household period (taken from the DATE) is the due month. This is the behavior Go has had since migration 019, and the RPC reproduces it exactly (the wrapper pins `TimeZone = UTC` so it is also independent of the caller's session; pgTAP proves it). Changing it means a new migration that dates the transaction at Bogota midnight (`2026-06-01 05:00:00+00`); that also changes what existing Go-generated rows look like next to new ones. NOT done: it needs your decision.
+2. **Pending and "is it due" use the Bogota day; Go used the database session day (UTC).** Between 19:00 and 24:00 Bogota the UTC date is already tomorrow, so Go showed (and allowed executing) payments due tomorrow during that window. Now they appear at 00:00 Bogota. This follows spec RPC-14 and the task; it is listed below as delta 4.
+
+### Intentional deltas vs the Go API - need user acceptance BEFORE C6.c
+
+1. **References are authorized** (Go checked none): create/update require the account to be the caller's (`FZ404`), the household to be an ACTIVE membership (`FZ403`; also for a personal payment that carries a household_id) and the budget to be the caller's personal budget or one of an active household (`FZ403`). In Go any user could create a payment on another user's account and then execute it, charging that account (IDOR).
+2. **Execute re-verifies those references at run time.** A payment created through Go before the cutover that points at a foreign account, budget or non-active household can no longer be executed (`FZ403`); it can still be edited or deleted. The pre-check (f) below counts such rows in prod (expected 0).
+3. **Error model.** Missing, foreign or not-owned payment => `FZ403` on execute, update and delete (Go: 500 "payment not found or unauthorized"; spec: forbidden; one code so ids cannot be probed). Not due and inactive => `FZ409` (Go: 500 with an English message; the not-due outcome is therefore the same: an error, nothing written). Validation => `FZ400` with Spanish messages: missing/invalid amount (<= 0 after rounding), frequency outside monthly/weekly/yearly, missing category, missing/invalid `start_date` (and `next_date` on update), unknown context, household context without `household_id`. Go ran no validation (a bad amount only failed at execution with a check violation; a bad frequency was a 500 from the database; only create required household_id).
+4. **Pending on the Bogota day** (decision 2 above) and ordered by next date, then creation time (Go: unordered).
+5. **Update normalizes an empty context to `personal`** (Go stored an empty string that then failed at execution) and now requires `household_id` for the household context (Go only checked on create).
+6. **Response shapes.** Execute returns the id of the created transaction (Go: empty 200). Delete of a missing id is `FZ403` (Go: 500). Create/update return the stored row in the Go JSON shape (`is_active`/`is_auto_confirm` null coerced to false).
+
+### Hints for C6.b (Dart `SupabaseAutomationRepository`, interface `AutomationRepository`)
+
+- `getPendingPayments()` = `rpc('fz_pending_recurring_payments')` -> list of maps in the Go shape (`RecurringPayment.fromJson` works unchanged).
+- `getAllPayments()` = `from('finanzapp_recurring_payments').select('*, next_date:next_execution_date').eq('user_id', uid).order('next_execution_date', ascending: true)`; dates arrive as `YYYY-MM-DD`, which `DateTime.parse` accepts; `description` may be null (`fromJson` already defaults to '').
+- `executePayment(id)` = `rpc('fz_execute_recurring_payment', params: {'p_id': id})`; `createPayment(p)` = `rpc('fz_create_recurring_payment', params: {'p': p.toJson()})`; `updatePayment(p)` = `rpc('fz_update_recurring_payment', params: {'p_id': p.id, 'p': p.toJson()})` (the existing `toJson` already sends the exact keys, dates as UTC ISO strings); `deletePayment(id)` = `rpc('fz_delete_recurring_payment', params: {'p_id': id})`.
+- Failures through `mapPostgrestError`: `FZ403` -> Forbidden, `FZ409` -> Conflict (not due, inactive), `FZ400` -> Validation, `FZ404` -> NotFound (account), `FZ423` -> PeriodClosed (household payment due in a settled month). Flag: `FZ_DS_AUTOMATION` stays `http` until C6.e.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 17 files, 1239 tests pass (baseline before C6.a: 15 files, 1098). New files: `15_legacy_search_path.test.sql` (12), `16_recurring_payments.test.sql` (129). RED observed first for both (15: `relation "finanzapp_recurring_payments" does not exist` from a definer context, pin missing; 16: all RPC/policy/grant assertions failing against missing objects). Mutation checks on the GREEN suite (removing the account re-check, the TimeZone pin) failed the expected assertions. Each migration: apply, re-apply, down, down again, re-apply; chain down 042 -> 041 (0 recurring functions/policy, pin removed) then up 041 -> 042; suite green afterwards. Real two-session concurrency check (pgTAP is single-session): session 1 executes a payment due today and holds the transaction open 3 s; session 2 started 1 s later BLOCKED on the row lock, then failed with `FZ409` "El pago aún no vence. Próxima ejecución: <+1 month>"; exactly one transaction, balance debited once.
+
+Down files: `supabase/rollback/20250101000042_fz_recurring_payments.down.sql` (run first), `20250101000041_fz_legacy_search_path.down.sql` (payment rows and generated transactions are data and untouched).
+
+### Production apply (C6.c) - user runs, NOT applied by the agent
+
+Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000041_fz_legacy_search_path.sql`, `20250101000042_fz_recurring_payments.sql`. Prerequisites already in production: 029 (`fz_owns_account`, `fz_is_active_member`), 033 (`fz_tx_period_for`, FZ423), 028.
+
+0. The intentional deltas above (1 to 6) and the two decisions MUST be accepted/decided by the user first. Nothing is applied until then.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). 041 is metadata on one function; 042 adds a policy, grants and functions; no data changes.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) prerequisites exist: expect 3 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_owns_account', 'fz_is_active_member', 'fz_tx_period_for');
+
+-- (b) none of the new objects exists yet: expect 0 rows; and the legacy function is not pinned yet (proconfig null)
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_pending_recurring_payments', 'fz_execute_recurring_payment', 'fz_create_recurring_payment',
+                  'fz_update_recurring_payment', 'fz_delete_recurring_payment', 'fz_recurring_payment_to_json',
+                  'fz_recurring_payment_input');
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5 from pg_proc
+where proname = 'execute_recurring_payment';   -- 1 row; local replay body_md5 = 79e661bababe71b01b078bc255386703 (info: a different md5 means whitespace/drift, STOP only if the logic differs)
+
+-- (c) uuid_generate_v4 lives in the schema the pin names: expect exactly one row, schema 'extensions'
+--     (if it is another schema, STOP: the pin in 041 must list that schema instead)
+select n.nspname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.proname = 'uuid_generate_v4';
+
+-- (d) no policy yet and no client grants on the table: expect 0 and 0
+select count(*) from pg_policies where tablename = 'finanzapp_recurring_payments';
+select count(*) from information_schema.column_privileges
+where table_name = 'finanzapp_recurring_payments' and grantee in ('anon', 'authenticated');
+
+-- (e) every column the grants name must exist (a missing one would abort 042): expect 16
+select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'finanzapp_recurring_payments'
+  and column_name in ('id', 'user_id', 'account_id', 'category', 'description', 'amount', 'frequency', 'start_date',
+                      'next_execution_date', 'last_executed_at', 'is_auto_confirm', 'is_active', 'created_at',
+                      'context', 'household_id', 'budget_id');
+
+-- (f) BASELINE of pending/active payments (record this output). pending_session_day is what Go shows today,
+--     pending_bogota_day what the RPC will show; they differ only between 19:00 and 24:00 Bogota.
+select count(*) as total,
+       count(*) filter (where is_active) as active,
+       count(*) filter (where is_active and next_execution_date <= (now() at time zone 'America/Bogota')::date) as pending_bogota_day,
+       count(*) filter (where is_active and next_execution_date <= current_date) as pending_session_day,
+       count(*) filter (where frequency = 'monthly') as monthly,
+       count(*) filter (where context = 'household') as household
+from public.finanzapp_recurring_payments;
+show timezone;   -- expect UTC (executed payments are dated at midnight UTC of the due date, decision 1)
+select user_id, count(*) as payments, count(*) filter (where is_active) as active from public.finanzapp_recurring_payments group by 1 order by 1;
+
+-- (g) rows the new authorization would refuse to EXECUTE (delta 2): expect 0 in each (info; they stay editable/deletable)
+select count(*) as foreign_account from public.finanzapp_recurring_payments r
+left join public.finanzapp_accounts a on a.id = r.account_id where a.user_id is distinct from r.user_id;
+select count(*) as unreachable_budget from public.finanzapp_recurring_payments r
+where r.budget_id is not null and not exists (
+  select 1 from public.finanzapp_budgets b where b.id = r.budget_id
+    and ((b.household_id is null and b.user_id = r.user_id)
+         or (b.household_id is not null and exists (select 1 from public.finanzapp_households h
+              where h.id = b.household_id and h.status = 'active' and r.user_id in (h.user_a_id, h.user_b_id)))));
+select count(*) as non_active_household from public.finanzapp_recurring_payments r
+where r.household_id is not null and not exists (
+  select 1 from public.finanzapp_households h where h.id = r.household_id and h.status = 'active'
+    and r.user_id in (h.user_a_id, h.user_b_id));
+select count(*) as odd_values from public.finanzapp_recurring_payments
+where context not in ('personal', 'household') or amount <= 0 or (context = 'household' and household_id is null);
+
+-- (h) nobody is holding or waiting for locks on the tables the apply and the first executions touch: expect 0
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_recurring_payments', 'finanzapp_transactions', 'finanzapp_accounts') and not l.granted;
+select count(*) from pg_stat_activity where state like 'idle in transaction%' and datname = current_database();
+```
+
+3. Apply the two files in order (Supabase MCP `execute_sql` / SQL Editor, one file at a time). If a statement times out, check the catalog before retrying (both are idempotent).
+4. Verification (read-only):
+
+```sql
+-- legacy function: still INVOKER (prosecdef f), pinned, body unchanged (md5 equals pre-check (b)), no client execute
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where proname = 'execute_recurring_payment';
+-- expect proconfig {"search_path=public, extensions, pg_temp"}, anon_exec f, auth_exec f
+
+-- the 7 new functions: RPCs secdef t / search_path "" / anon f / auth t (execute also has TimeZone=UTC);
+-- fz_recurring_payment_input secdef t but auth f; fz_recurring_payment_to_json secdef f, auth f
+select proname, prosecdef, proconfig, has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_pending_recurring_payments', 'fz_execute_recurring_payment', 'fz_create_recurring_payment',
+                  'fz_update_recurring_payment', 'fz_delete_recurring_payment', 'fz_recurring_payment_to_json',
+                  'fz_recurring_payment_input')
+order by proname;
+
+-- total fz_ functions: expect 53 (46 before C6.a + 7); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- policy: expect 1 row (fz_recurring_payments_select_own, SELECT, {authenticated})
+select policyname, cmd, roles from pg_policies where tablename = 'finanzapp_recurring_payments';
+
+-- column grants: authenticated SELECT x16, no INSERT/UPDATE rows, nothing for anon
+select grantee, privilege_type, count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_recurring_payments' and grantee in ('anon', 'authenticated')
+group by 1, 2 order by 1, 2;
+
+-- still no table-level grants on any finanzapp table: expect 0; RLS on everywhere: expect 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- data unchanged: the baseline (f) again (total/active/monthly/household identical, nothing was written)
+select count(*) as total, count(*) filter (where is_active) as active from public.finanzapp_recurring_payments;
+
+-- optional read-only functional check as a real user (replace the uuid; rolls back): own pending only,
+-- count equals your baseline (f) pending_bogota_day for that user
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select jsonb_array_length(public.fz_pending_recurring_payments());
+select count(*) from public.finanzapp_recurring_payments;                      -- your payments only
+rollback;
+```
+
+5. Go keeps working (postgres pooler role bypasses RLS; the only change visible to Go is the function-level search_path, which resolves the same objects): with the existing app build open Recurring Payments, list, create, edit and run a pending one.
+6. C6.d smoke (after C6.b ships a build with `FZ_DS_AUTOMATION=supabase`): list all and pending; create a monthly payment and one with a budget and one household payment; edit and deactivate it; run a due payment (one expense appears in the account, balance drops once, next date moves one period); run it again (must be refused as not yet due); delete one. Compare the date of the generated transaction with the Go build (decision 1).
+7. Rollback if needed: apply `supabase/rollback/20250101000042_fz_recurring_payments.down.sql` then `20250101000041_fz_legacy_search_path.down.sql`; flip `FZ_DS_AUTOMATION=http`. Payment rows and generated transactions are data and are untouched.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
