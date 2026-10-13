@@ -18,15 +18,32 @@ void main() {
   });
 
   group('DataSourceFlags.resolve', () {
-    test('defaults user and accounts to supabase, the rest to http', () {
-      final flags = DataSourceFlags.resolve(all: '', byKey: const {});
+    test(
+      'defaults user, accounts and transactions to supabase, the rest to http',
+      () {
+        final flags = DataSourceFlags.resolve(all: '', byKey: const {});
+        expect(flags.of(RepoKey.user), DataSource.supabase);
+        expect(flags.of(RepoKey.accounts), DataSource.supabase);
+        expect(flags.of(RepoKey.transactions), DataSource.supabase);
+        for (final key in RepoKey.values.where(
+          (k) =>
+              k != RepoKey.user &&
+              k != RepoKey.accounts &&
+              k != RepoKey.transactions,
+        )) {
+          expect(flags.of(key), DataSource.http, reason: key.name);
+        }
+      },
+    );
+
+    test('FZ_DS_TRANSACTIONS=http still overrides the supabase default', () {
+      final flags = DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.transactions: 'http'},
+      );
+      expect(flags.of(RepoKey.transactions), DataSource.http);
       expect(flags.of(RepoKey.user), DataSource.supabase);
       expect(flags.of(RepoKey.accounts), DataSource.supabase);
-      for (final key in RepoKey.values.where(
-        (k) => k != RepoKey.user && k != RepoKey.accounts,
-      )) {
-        expect(flags.of(key), DataSource.http, reason: key.name);
-      }
     });
 
     test('FZ_DS_ACCOUNTS=http still overrides the supabase default', () {
@@ -56,16 +73,18 @@ void main() {
     test('each key is independent', () {
       final flags = DataSourceFlags.resolve(
         all: '',
-        byKey: const {RepoKey.transactions: 'supabase'},
+        byKey: const {RepoKey.budgets: 'supabase'},
       );
-      expect(flags.of(RepoKey.transactions), DataSource.supabase);
+      expect(flags.of(RepoKey.budgets), DataSource.supabase);
       expect(flags.of(RepoKey.user), DataSource.supabase);
       expect(flags.of(RepoKey.accounts), DataSource.supabase);
+      expect(flags.of(RepoKey.transactions), DataSource.supabase);
       for (final key in RepoKey.values.where(
         (k) =>
-            k != RepoKey.transactions &&
+            k != RepoKey.budgets &&
             k != RepoKey.user &&
-            k != RepoKey.accounts,
+            k != RepoKey.accounts &&
+            k != RepoKey.transactions,
       )) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
@@ -100,18 +119,25 @@ void main() {
   });
 
   group('dataSourceFlagsProvider', () {
-    test('defaults user and accounts to supabase, the rest to http', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final flags = container.read(dataSourceFlagsProvider);
-      expect(flags.of(RepoKey.user), DataSource.supabase);
-      expect(flags.of(RepoKey.accounts), DataSource.supabase);
-      for (final key in RepoKey.values.where(
-        (k) => k != RepoKey.user && k != RepoKey.accounts,
-      )) {
-        expect(flags.of(key), DataSource.http, reason: key.name);
-      }
-    });
+    test(
+      'defaults user, accounts and transactions to supabase, the rest to http',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final flags = container.read(dataSourceFlagsProvider);
+        expect(flags.of(RepoKey.user), DataSource.supabase);
+        expect(flags.of(RepoKey.accounts), DataSource.supabase);
+        expect(flags.of(RepoKey.transactions), DataSource.supabase);
+        for (final key in RepoKey.values.where(
+          (k) =>
+              k != RepoKey.user &&
+              k != RepoKey.accounts &&
+              k != RepoKey.transactions,
+        )) {
+          expect(flags.of(key), DataSource.http, reason: key.name);
+        }
+      },
+    );
 
     test('can be overridden in tests', () {
       final container = ProviderContainer(

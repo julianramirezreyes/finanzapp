@@ -82,6 +82,7 @@ class DataSourceFlags {
   static const Map<RepoKey, DataSource> _defaults = {
     RepoKey.user: DataSource.supabase,
     RepoKey.accounts: DataSource.supabase,
+    RepoKey.transactions: DataSource.supabase,
   };
 
   final Map<RepoKey, DataSource> _byRepo;

@@ -33,20 +33,21 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 }
 
 void main() {
-  test('default flags select the Http transaction implementation', () {
-    final TransactionRepository repo = _container().read(
-      transactionRepositoryProvider,
-    );
-    expect(repo, isA<HttpTransactionRepository>());
-  });
+  test(
+    'FZ_DS_TRANSACTIONS=http selects the Http transaction implementation',
+    () {
+      final TransactionRepository repo = _container(
+        flags: DataSourceFlags.resolve(
+          all: '',
+          byKey: const {RepoKey.transactions: 'http'},
+        ),
+      ).read(transactionRepositoryProvider);
+      expect(repo, isA<HttpTransactionRepository>());
+    },
+  );
 
-  test('supabase flag selects the Supabase transaction implementation', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.transactions: 'supabase'},
-      ),
-    );
+  test('default flags select the Supabase transaction implementation', () {
+    final container = _container();
     expect(
       container.read(transactionRepositoryProvider),
       isA<SupabaseTransactionRepository>(),
