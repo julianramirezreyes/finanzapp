@@ -34,19 +34,6 @@ void main() {
     expect(asset, isA<HttpAssetRepository>());
   });
 
-  test('supabase flag is not implemented yet (guarded until C5)', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.assets: 'supabase'},
-      ),
-    );
-    expect(
-      () => container.read(assetRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-  });
-
   test('the fake implements the interface without a transport', () async {
     final AssetRepository asset = FakeAssetRepository();
     expect(await asset.getAssets(), isEmpty);
