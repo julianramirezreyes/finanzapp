@@ -84,6 +84,8 @@ class DataSourceFlags {
     RepoKey.accounts: DataSource.supabase,
     RepoKey.transactions: DataSource.supabase,
     RepoKey.budgets: DataSource.supabase,
+    RepoKey.vault: DataSource.supabase,
+    RepoKey.assets: DataSource.supabase,
   };
 
   final Map<RepoKey, DataSource> _byRepo;
