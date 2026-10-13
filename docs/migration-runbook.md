@@ -429,6 +429,169 @@ select public.fz_bogota_month_start('2026-06-01 04:30:00+00'), public.fz_days_un
 5. Go keeps working (it uses the postgres pooler role, bypasses RLS, and the trigger functions still resolve `public`): with the existing app build, create a transaction on a test account and confirm the balance changes, list accounts, deposit into a pocket.
 6. C2.d smoke (after C2.b ships a build with `FZ_DS_ACCOUNTS=supabase`): create a credit and a non-credit account (the Initial Balance transaction appears for the non-credit one), reorder, deposit/withdraw a pocket, delete a pocket and an account.
 
+## fz_transactions, fz_pay_credit_card and fz_transaction_lists (20250101000033, 20250101000034, 20250101000035, C3.a) - local only until C3.c
+
+Ports `transaction_service.go` (create, update, delete, list, budget history, household list, pay credit card) for the `FZ_DS_TRANSACTIONS` cutover. pgTAP: `07_transactions` (193 asserts), `08_pay_credit_card` (56), `09_transaction_lists` (57); full suite 10 files, 602 tests. All three migrations are idempotent and have a down file; apply and verify them together in C3.c.
+
+| Object | Purpose |
+|---|---|
+| `finanzapp_transactions` policy `fz_transactions_select` | SELECT when the account is owned by the caller OR (`context = 'household'` AND active member of `household_id`). |
+| `finanzapp_transactions` column grants (authenticated) | SELECT on all 20 columns. NO insert, update or delete privilege of any kind: every write is an RPC. |
+| `fz_create_transaction(p jsonb)`, `fz_update_transaction(p_id uuid, p jsonb)`, `fz_delete_transaction(p_id uuid)` | Go Create/Update/DeleteTransaction. Payload keys are the Go JSON keys; unknown keys (`user_id`, `id`, `period_id`, `is_internal_transfer`) are never read. Create/update return the row as Go JSON, delete returns void. |
+| `fz_pay_credit_card(p jsonb)` | Go PayCreditCard: ONE `Pago Tarjeta` expense keyed to `vault_card_id`; the balance trigger lowers the source and the derived debt drops. |
+| `fz_list_transactions(p_account_id, p_start, p_end, p_budget_id, p_limit)` | Go GetTransactions: caller-owned accounts only, inclusive date range, limit 50 (max 500). A budget id routes to the history and ignores the other filters (Go handler). Returns a JSON array. |
+| `fz_budget_history(p_budget_id, p_limit)` | Go GetBudgetHistory (eligible consumption SQL; recurrent budgets only the current Bogota month). Foreign or unknown budget = `[]`. |
+| `fz_list_household_transactions(p_household_id)` | Go GetHouseholdTransactions, fixed limit 100, ACTIVE membership required. |
+| `fz_transaction_to_json(row)`, `fz_tx_period_for(household, date)` | Internal helpers, not executable by clients. The second one finds or creates the Bogota-month period (ON CONFLICT DO NOTHING + re-select) and raises FZ423 when it is settled/locked. |
+
+All RPCs are SECURITY DEFINER with `search_path = ''`, caller identity only from `auth.uid()` (no identity parameter), EXECUTE revoked from public/anon and granted to authenticated. The balance trigger (017) stays the single source of truth: no RPC computes or writes a balance. Errors: `FZ401` no session, `FZ400` validation, `FZ403` forbidden, `FZ404` not found, `FZ423` period closed; DB constraint errors (for example numeric overflow 22003) propagate and roll the whole call back.
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE BEFORE THE PROD APPLY (C3.c)
+
+1. **Household transaction list requires ACTIVE membership (FZ403).** Go's `GET /households/{h}/transactions` had no membership check: any authenticated caller could read any household's transactions. This closes the gap (requested). Visible effect: a former or pending member that opens household history now gets a forbidden failure instead of the data.
+2. **Household writes require ACTIVE membership.** Creating a household-context transaction (or attaching any `household_id`, also on a personal one) needs `fz_is_active_member` (spec RLS-3 / RPC-9). Go only checked, through a trigger, that the account owner is `user_a` or `user_b` of the household in ANY status (a pending household could receive transactions). On update, a member who left keeps editing/deleting their own rows (the period is simply not re-resolved).
+3. **Period month is computed in America/Bogota** (spec RPC-9 / RPC-14). Go used the month of the request date in the request's own location (Flutter sends UTC). Only transactions between 19:00 and 24:00 Bogota on the last day of a month change month: `2026-06-01 04:30 UTC` now belongs to May.
+4. **Update resolves the target period with find-or-create** (spec RPC-9, "creating or editing"). Go reused an existing target period and otherwise silently kept the OLD period (so a household transaction moved to a new month stayed linked to the previous one).
+5. **Referenced ids are ownership-checked** (the RLS "ceiling" for IDs): budget (own, or household budget of an active household), pocket (on an own account), legacy `credit_card_account_id` (own account), transfer destination (own account, any type), vault card (own and not archived, as Go). Go relied on foreign keys only, so a crafted request could attach a foreign budget or pocket id. On update a reference is re-validated only when it changes, so editing a purchase of an archived card still works.
+6. **Budget history for household budgets requires ACTIVE membership** (Go accepted any household status for the budget owner/member test). The eligible-rows predicate is unchanged.
+7. Smaller differences: a missing `date` is rejected (FZ400; Go stored year 0001); missing `category`/`description` become `''` (as Go); `installments` omitted on create is 1 and omitted on update keeps the stored value (Go stored 0); a foreign or missing source account is `FZ404` and a foreign vault card/destination/budget is `FZ403` with Spanish messages (Go answered a generic 500 for most of these); list ordering adds `created_at desc, id desc` as tie-breakers.
+
+### Go parity quirks kept on purpose (none blocks C3; candidates for a later product decision)
+
+- Creating a transaction never changes a pocket balance, but deleting an income with a `pocket_id` subtracts it from that pocket and deleting an expense adds it back (transfers are untouched). A create/delete cycle on a pocket therefore drifts the pocket balance. Same behavior as Go.
+- `update` never writes `context`; an empty `context` means "unchanged". Balance flags (`exclude_from_balance`, `paid_with_credit_card`) can never be changed by an edit. A canonical card payment keeps type, category, household, card and installments = 1; a card purchase keeps card, budget and installments when the client omits them.
+- Soft-deleted source accounts still accept transactions (Go never checked `deleted_at` there).
+- `fz_pay_credit_card` has no overpayment guard and no source-balance guard, the amount is limited to 0 < x <= 10,000,000, and the vault item is not required to be a credit card. The raw derived debt can go negative (readers clamp at 0).
+- The budget history SQL does NOT exclude card purchases (`paid_with_credit_card = true`) although the Go comment says it does; the SQL was ported, not the comment.
+- Only the owner of the account can edit or delete; the household partner can read household rows (policy) but not change them.
+
+### Hints for C3.b (Dart `SupabaseTransactionRepository`)
+
+- `getTransactions({startDate, endDate, budgetId, limit})` = `rpc('fz_list_transactions', params: {p_start, p_end, p_budget_id, p_limit})` (named parameters, omit nulls; there is no account filter in the interface). The result is a JSON array shaped like `Transaction.fromJson` (all 20 keys, `date` and `created_at` as ISO strings with an offset).
+- `getHouseholdTransactions(id)` = `rpc('fz_list_household_transactions', params: {p_household_id})`.
+- `createTransaction(...)` = `rpc('fz_create_transaction', params: {'p': payload})` with the same payload the Http repository builds (`date.toUtc().toIso8601String()`); `updateTransaction(t)` = `rpc('fz_update_transaction', params: {'p_id': t.id, 'p': t.toJson()})` (`toJson` also sends `id`/`user_id`; the RPC ignores them); `deleteTransaction(id)` = `rpc('fz_delete_transaction', params: {'p_id': id})`; `payCreditCard(...)` = `rpc('fz_pay_credit_card', params: {'p': {vault_card_id, amount, account_id, date, description}})`.
+- Failures map through `mapPostgrestError`: `FZ423` -> `PeriodClosedFailure`, `FZ403` -> forbidden, `FZ404` -> not found, `FZ400` -> validation.
+- The returned rows are not needed by the interface (`Future<void>`), but they are the committed rows (useful for contract tests).
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 10 files, 602 tests pass. Each migration: apply, re-apply x2, down, down x2, re-apply; full chain down 035 -> 034 -> 033 then up 033 -> 034 -> 035; suite green afterwards. Real concurrency check (two psql sessions creating the first household transaction of a new month at the same time, each holding its transaction open for 1.5 s): both succeeded, one `finanzapp_periods` row, both transactions linked to it. The pgTAP file also covers the same-month reuse path.
+
+Down files: `supabase/rollback/20250101000033_fz_transactions.down.sql`, `...034_fz_pay_credit_card.down.sql`, `...035_fz_transaction_lists.down.sql` (drop RPCs and helpers; 033 also drops the policy and the column grants; data, periods already created and balances are untouched).
+
+### Production apply (C3.c) - user runs, NOT applied by the agent
+
+Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000033_fz_transactions.sql`, `20250101000034_fz_pay_credit_card.sql`, `20250101000035_fz_transaction_lists.sql`. Prerequisites already in production: 028 (FZ423), 029 (authz helpers), 031/032 (search_path on the six trigger functions).
+
+0. The user must accept the deltas listed above (at least items 1, 2, 3, 4, 5 and 6) before this is applied.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). The migrations touch only `finanzapp_transactions` (one policy + column grants) and new `fz_*` functions; periods are created lazily by the RPCs.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) prerequisites: 3 authz helpers exist: expect 3 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_owns_account', 'fz_owns_vault_item', 'fz_is_active_member');
+
+-- (b) the six trigger functions already pin search_path (031): expect 6 rows with {"search_path=public, pg_temp"}
+select p.oid::regprocedure as fn, p.proconfig from pg_proc p
+where p.pronamespace = 'public'::regnamespace
+  and p.proname in ('update_account_balance', 'audit_transaction_changes', 'check_period_locked',
+                    'check_transfer_ownership', 'check_household_membership', 'check_period_household_coherence');
+
+-- (c) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_transaction_to_json', 'fz_tx_period_for', 'fz_create_transaction', 'fz_update_transaction',
+                  'fz_delete_transaction', 'fz_pay_credit_card', 'fz_budget_history', 'fz_list_transactions',
+                  'fz_list_household_transactions');
+
+-- (d) no policy yet on transactions: expect 0 rows
+select policyname from pg_policies where tablename = 'finanzapp_transactions';
+
+-- (e) the 20 columns the grant names must all exist (a missing one would abort the migration): expect 20 rows;
+--     any extra prod-only column simply stays ungranted
+select column_name from information_schema.columns
+where table_schema = 'public' and table_name = 'finanzapp_transactions'
+  and column_name in ('id', 'account_id', 'amount', 'type', 'category', 'description', 'date', 'context', 'household_id',
+                      'period_id', 'destination_account_id', 'created_at', 'exclude_from_balance', 'paid_with_credit_card',
+                      'credit_card_account_id', 'is_internal_transfer', 'vault_card_id', 'installments', 'budget_id', 'pocket_id');
+
+-- (f) fz_tx_period_for relies on a UNIQUE constraint on (household_id, year, month) for ON CONFLICT: expect 1 row
+select conname, pg_get_constraintdef(oid) from pg_constraint
+where conrelid = 'public.finanzapp_periods'::regclass and contype = 'u';
+
+-- (g) period date columns are DATE (the RPC inserts dates): expect start_date/end_date = date
+select column_name, data_type from information_schema.columns
+where table_schema = 'public' and table_name = 'finanzapp_periods' and column_name in ('start_date', 'end_date');
+
+-- (h) informational: household transactions by household status; rows of non-active households stop being readable
+--     through the household list and policy (delta 1/2)
+select h.status, count(*) from public.finanzapp_transactions t
+join public.finanzapp_households h on h.id = t.household_id group by 1;
+
+-- (i) informational: transactions whose household is NOT one of the owner's households (data written before triggers)
+select count(*) from public.finanzapp_transactions t
+join public.finanzapp_accounts a on a.id = t.account_id
+join public.finanzapp_households h on h.id = t.household_id
+where t.context = 'household' and a.user_id not in (h.user_a_id, h.user_b_id);
+
+-- (j) no lock waiters before applying
+select pid, state, wait_event_type, left(query, 80) from pg_stat_activity
+where datname = current_database() and state <> 'idle' and pid <> pg_backend_pid();
+```
+
+3. Apply 033, 034, 035 (SQL Editor, or Supabase MCP `execute_sql` with explicit authorization; if a write times out, verify state read-only before retrying).
+4. Verify:
+
+```sql
+-- functions: expect 9 rows. prosecdef = t for 8 of them (fz_transaction_to_json is INVOKER, f), search_path "" for all 9,
+-- anon_exec = f everywhere; auth_exec = t except fz_transaction_to_json and fz_tx_period_for (f)
+select proname, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_transaction_to_json', 'fz_tx_period_for', 'fz_create_transaction', 'fz_update_transaction',
+                  'fz_delete_transaction', 'fz_pay_credit_card', 'fz_budget_history', 'fz_list_transactions',
+                  'fz_list_household_transactions')
+order by proname;
+
+-- no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- policy: expect 1 row (fz_transactions_select, cmd SELECT, roles {authenticated})
+select policyname, cmd, roles from pg_policies where tablename = 'finanzapp_transactions';
+
+-- column grants on transactions: authenticated SELECT x20; no INSERT/UPDATE rows; nothing for anon
+select grantee, privilege_type, count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_transactions' and grantee in ('anon', 'authenticated')
+group by 1, 2 order by 1, 2;
+
+-- still no table-level grants on any finanzapp table: expect 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+
+-- every finanzapp table still has RLS on: expect 0
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- optional read-only functional check as a real user (replace the uuid with your auth user id; rolls back)
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select jsonb_array_length(public.fz_list_transactions(p_limit => 5));
+select public.fz_budget_history('00000000-0000-0000-0000-000000000000');   -- expect []
+rollback;
+```
+
+5. Go keeps working (it uses the postgres pooler role and bypasses RLS; no trigger or table definition changed): with the existing app build create, edit and delete a transaction and open the dashboard.
+6. C3.d smoke (after C3.b ships a build with `FZ_DS_TRANSACTIONS=supabase`): create an expense, an income and a transfer; edit amount/date/account; delete; pay a credit card (partial); filter the budget history; household transactions wait for C9.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
