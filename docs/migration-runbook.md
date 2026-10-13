@@ -289,6 +289,138 @@ Behavior:
 - Shared contract: `test/contract/user_contract.dart` runs against the Http and Supabase drivers (no skipped Supabase variant for `user`).
 - Not flipped: the default changes in C1.e, after the production apply (C1.c) and the Android smoke test (C1.d).
 
+## fz_accounts and fz_pockets (20250101000031, 20250101000032, C2.a) - local only until C2.c
+
+Ports `account_service.go` and `pocket_service.go` for the `FZ_DS_ACCOUNTS` cutover (accounts + pockets). pgTAP: `05_accounts` (102 asserts) and `06_pockets` (103 asserts); full suite 7 files, 296 tests.
+
+| Object | Purpose |
+|---|---|
+| `fz_bogota_month_start(timestamptz)`, `fz_days_until_cutoff(timestamptz, int)` | Pure Bogota helpers (STABLE, INVOKER, `search_path=''`): first instant of the Bogota month; Go `daysUntilCutoff`. Reused by later phases. |
+| `finanzapp_accounts` policies `fz_accounts_select_own`, `fz_accounts_update_own` | Owner only. UPDATE also requires `deleted_at IS NULL`. |
+| `finanzapp_accounts` column grants (authenticated) | SELECT `id, user_id, name, type, balance, currency, include_in_net_worth, created_at, deleted_at, display_order, cutoff_day`; UPDATE `name, type, currency, include_in_net_worth, cutoff_day`. No INSERT, no DELETE. |
+| Constraint `fz_accounts_cutoff_day_range` | `cutoff_day` NULL or 1..31, created `NOT VALID` (existing rows are not scanned; Go enforces the same range in its handler). |
+| `fz_create_account(name, type, currency, initial_balance, include_in_net_worth)` | Atomic: account (display_order = MAX active + 1, serialized with an advisory lock) + "Initial Balance" income transaction for non-credit with amount > 0; credit stores the initial balance as negative balance and creates no transaction. Returns the account as json. |
+| `fz_delete_account(id)` | Soft delete (`deleted_at = now()`). |
+| `fz_reorder_accounts(items jsonb)` | `[{id, order[, expected_order]}]`, validated before any write, one transaction. |
+| `fz_account_debt_summary(id)` | `{total_debt, month_debt, cutoff_day, days_until_cutoff}`; month window from the Bogota month start (inclusive, no upper bound). |
+| `finanzapp_pockets` policies `fz_pockets_select_own`, `fz_pockets_update_own` | Owner through a live (not soft-deleted) account. |
+| `finanzapp_pockets` column grants | SELECT all six columns; UPDATE `name` only. No INSERT, no DELETE. |
+| `fz_create_pocket(account_id, name, initial_balance)`, `fz_pocket_deposit(pocket_id, amount)`, `fz_pocket_withdraw(pocket_id, amount)`, `fz_delete_pocket(pocket_id)` | Atomic balance moves; lock order account then pocket; deposit needs account balance >= amount, withdraw needs pocket balance >= amount; delete returns the pocket balance to the account. Return the pocket as json (`created_at`/`updated_at` with a UTC offset). |
+| `fz_pocket_to_json(pockets)` | Internal helper, not executable by clients. |
+
+All RPCs are SECURITY DEFINER with `search_path = ''`, caller identity only from `auth.uid()`, EXECUTE revoked from public/anon and granted to authenticated.
+
+### Decisions (read before C2.b / C2.c)
+
+- No household partner access to accounts or pockets: the Go endpoints are strictly `user_id` scoped and design D5 says a partner never sees accounts.
+- Missing, foreign and soft-deleted resources are indistinguishable: `FZ404` ("Cuenta no encontrada" / "Bolsillo no encontrado"). Spec RPC-5 says "forbidden" for a foreign pocket and SDA-4 allows "forbidden/not found"; FZ404 was chosen so existence never leaks and to match Go's "pocket not found". Switching to FZ403 is a one-word change per function if the user prefers it.
+- Errors: `FZ401` no session, `FZ400` validation / non-positive amount / insufficient funds (Go answered 400 for deposit and withdraw), `FZ404` not found. Messages are Spanish (Go's were raw English strings).
+- `fz_account_debt_summary` is SECURITY DEFINER (design D6 said INVOKER) because `authenticated` has no SELECT policy on `finanzapp_transactions` until C3.
+- The six transaction trigger functions (`update_account_balance`, `audit_transaction_changes`, `check_period_locked`, `check_transfer_ownership`, `check_household_membership`, `check_period_household_coherence`) now carry `SET search_path = public, pg_temp`. They reference tables without a schema and failed with "relation does not exist" when fired from a `search_path = ''` DEFINER RPC (found by the Initial Balance insert). Metadata only, bodies unchanged; Go is unaffected. The other three legacy functions (`calculate_tax_status`, `execute_recurring_payment`, `sync_household_snapshot`) get the same treatment in their phases.
+- Go parity quirks kept on purpose (all are candidates for a product decision, none blocks C2):
+  1. Creating a pocket with an initial balance does not debit the account (the UI asks for that balance), so deleting it later credits the account: money appears from nothing. Deposit/withdraw/delete are consistent with each other; only create is not.
+  2. The debt summary field `cutoff_day` is always 0 (the UI does not read it).
+  3. A negative initial balance on a credit account becomes a positive balance (`-(-x)`).
+  4. Reorder ignores `expected_order` (Go has no conflict semantics for accounts) and silently skips ids that are unknown or belong to someone else.
+  5. A credit account (negative balance) can never fund a pocket deposit.
+- Rename through the direct UPDATE does not bump `pockets.updated_at` (Go did). Deleting a pocket referenced by a transfer fails with 23503 and rolls everything back (Go failed with a 500).
+- Hints for C2.b: `getAccounts` = PostgREST select with `.is_('deleted_at', null)` ordered by `display_order, created_at desc`; `getAccountWithPockets` composes account + pockets (pockets list: `.eq('account_id', id)`, `order name` for the list and `created_at` for the with-pockets view) and `total_value = balance + sum(pocket.balance)`; `updateAccount` = direct UPDATE of the five granted columns (0 rows = `NotFoundFailure`); pocket rename = direct UPDATE of `name`. Pocket timestamps read straight from the table have no offset: treat them as UTC. PostgREST returns `numeric` columns as JSON numbers.
+
+Down files: `supabase/rollback/20250101000031_fz_accounts.down.sql`, `supabase/rollback/20250101000032_fz_pockets.down.sql` (drop RPCs, helpers, policies, column grants, constraint; reset trigger function `search_path`; data untouched). Verified locally for both: apply, re-apply, down, down x2, re-apply; suite green afterwards.
+
+### Production apply (C2.c) - user runs, NOT applied by the agent
+
+Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000031_fz_accounts.sql`, then `supabase/migrations/20250101000032_fz_pockets.sql`.
+
+1. Backup first (T0.7 procedure, new dated folder). BDJR is shared: the migrations touch only `finanzapp_accounts`, `finanzapp_pockets`, six FinanzApp trigger functions and new `fz_*` functions.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) the six trigger functions exist, no custom config yet: expect 6 rows, proconfig null
+select p.oid::regprocedure as fn, p.proconfig
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace
+  and p.proname in ('update_account_balance', 'audit_transaction_changes', 'check_period_locked',
+                    'check_transfer_ownership', 'check_household_membership', 'check_period_household_coherence');
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_bogota_month_start', 'fz_days_until_cutoff', 'fz_create_account', 'fz_delete_account',
+                  'fz_reorder_accounts', 'fz_account_debt_summary', 'fz_pocket_to_json', 'fz_create_pocket',
+                  'fz_pocket_deposit', 'fz_pocket_withdraw', 'fz_delete_pocket');
+
+-- (c) no policy yet on the two tables: expect 0 rows
+select policyname from pg_policies where tablename in ('finanzapp_accounts', 'finanzapp_pockets');
+
+-- (d) informational: cutoff_day values outside 1..31 (the constraint is NOT VALID, so these rows stay as they are)
+select count(*) from public.finanzapp_accounts where cutoff_day is not null and cutoff_day not between 1 and 31;
+
+-- (e) informational: columns of the two tables (the column grants name exactly these; any extra column stays ungranted)
+select table_name, string_agg(column_name, ', ' order by ordinal_position)
+from information_schema.columns
+where table_schema = 'public' and table_name in ('finanzapp_accounts', 'finanzapp_pockets')
+group by table_name;
+
+-- (f) no lock waiters before applying (ALTER FUNCTION / ADD CONSTRAINT take brief locks)
+select pid, state, wait_event_type, left(query, 80) from pg_stat_activity
+where datname = current_database() and state <> 'idle' and pid <> pg_backend_pid();
+```
+
+3. Apply 031 then 032 (SQL Editor, or Supabase MCP `execute_sql` with explicit authorization; if a write times out, verify state read-only before retrying).
+4. Verify:
+
+```sql
+-- functions: expect 11 rows. SECURITY DEFINER (t) for the 8 RPCs, search_path "" everywhere, anon_exec = f;
+-- auth_exec = t except fz_pocket_to_json (f). Helpers fz_bogota_month_start / fz_days_until_cutoff are INVOKER (f).
+select proname, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_bogota_month_start', 'fz_days_until_cutoff', 'fz_create_account', 'fz_delete_account',
+                  'fz_reorder_accounts', 'fz_account_debt_summary', 'fz_pocket_to_json', 'fz_create_pocket',
+                  'fz_pocket_deposit', 'fz_pocket_withdraw', 'fz_delete_pocket')
+order by proname;
+
+-- no PUBLIC execute on any of them: expect 0
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- policies: expect 4 rows (2 per table)
+select tablename, policyname, cmd, roles from pg_policies
+where tablename in ('finanzapp_accounts', 'finanzapp_pockets') order by 1, 2;
+
+-- column grants: accounts SELECT 11 cols + UPDATE (currency, cutoff_day, include_in_net_worth, name, type);
+-- pockets SELECT 6 cols + UPDATE (name); nothing for anon
+select table_name, grantee, privilege_type, string_agg(column_name, ', ' order by column_name)
+from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_accounts', 'finanzapp_pockets')
+  and grantee in ('anon', 'authenticated')
+group by 1, 2, 3 order by 1, 2, 3;
+
+-- still no table-level grants on any finanzapp table: expect 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+
+-- the six trigger functions pin search_path: expect 6 rows with {"search_path=public, pg_temp"}
+select p.oid::regprocedure as fn, p.proconfig
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace
+  and p.proname in ('update_account_balance', 'audit_transaction_changes', 'check_period_locked',
+                    'check_transfer_ownership', 'check_household_membership', 'check_period_household_coherence');
+
+-- constraint exists, not validated against old rows: expect 1 row, convalidated = f
+select conname, convalidated from pg_constraint where conname = 'fz_accounts_cutoff_day_range';
+
+-- pure helpers (read-only): 2026-06-01 04:30 UTC must give 2026-05-01 05:00 UTC; day count 15
+select public.fz_bogota_month_start('2026-06-01 04:30:00+00'), public.fz_days_until_cutoff('2026-02-01 04:30:00+00', 15);
+```
+
+5. Go keeps working (it uses the postgres pooler role, bypasses RLS, and the trigger functions still resolve `public`): with the existing app build, create a transaction on a test account and confirm the balance changes, list accounts, deposit into a pocket.
+6. C2.d smoke (after C2.b ships a build with `FZ_DS_ACCOUNTS=supabase`): create a credit and a non-credit account (the Initial Balance transaction appears for the non-credit one), reorder, deposit/withdraw a pocket, delete a pocket and an account.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
