@@ -273,6 +273,7 @@ Setup (local stack only; never use hosted credentials):
 1. `supabase start` (or `supabase db reset` on a running stack) so the migrations are applied.
 2. Copy `env/local.example.json` to `env/local.json` (gitignored) and fill `SUPABASE_URL` / `SUPABASE_ANON_KEY` from `supabase status`. Only the anon key is needed: the suite signs up throwaway users (`fz-live-<random>@example.com`, random passwords generated in memory per run, never printed or stored) through the normal auth API; local email confirmation is disabled in `supabase/config.toml`.
 3. `flutter test test_live --dart-define-from-file=env/local.json`
+   Optional `SUPABASE_DB_CONTAINER` (default name `supabase_db_finanzapp`, see `env/local.example.json`): tests that need fixtures a client cannot create (vault card, household, settled period) run `psql` inside that container via `docker exec` (`test_live/support/live_admin.dart`, setup only, no password involved). Without it those tests are skipped with a hint.
 
 Behavior:
 
@@ -446,7 +447,9 @@ Ports `transaction_service.go` (create, update, delete, list, budget history, ho
 
 All RPCs are SECURITY DEFINER with `search_path = ''`, caller identity only from `auth.uid()` (no identity parameter), EXECUTE revoked from public/anon and granted to authenticated. The balance trigger (017) stays the single source of truth: no RPC computes or writes a balance. Errors: `FZ401` no session, `FZ400` validation, `FZ403` forbidden, `FZ404` not found, `FZ423` period closed; DB constraint errors (for example numeric overflow 22003) propagate and roll the whole call back.
 
-### Intentional deltas vs the Go API - NEED USER ACCEPTANCE BEFORE THE PROD APPLY (C3.c)
+### Intentional deltas vs the Go API - ACCEPTED by the user on 2026-10-12
+
+The user accepted deltas 1 to 6 below on 2026-10-12 (delta 4 follows the spec: update does find-or-create of the target period). The prod apply (C3.c) is no longer blocked by this review; it still needs a fresh backup and explicit authorization.
 
 1. **Household transaction list requires ACTIVE membership (FZ403).** Go's `GET /households/{h}/transactions` had no membership check: any authenticated caller could read any household's transactions. This closes the gap (requested). Visible effect: a former or pending member that opens household history now gets a forbidden failure instead of the data.
 2. **Household writes require ACTIVE membership.** Creating a household-context transaction (or attaching any `household_id`, also on a personal one) needs `fz_is_active_member` (spec RLS-3 / RPC-9). Go only checked, through a trigger, that the account owner is `user_a` or `user_b` of the household in ANY status (a pending household could receive transactions). On update, a member who left keeps editing/deleting their own rows (the period is simply not re-resolved).
@@ -456,7 +459,7 @@ All RPCs are SECURITY DEFINER with `search_path = ''`, caller identity only from
 6. **Budget history for household budgets requires ACTIVE membership** (Go accepted any household status for the budget owner/member test). The eligible-rows predicate is unchanged.
 7. Smaller differences: a missing `date` is rejected (FZ400; Go stored year 0001); missing `category`/`description` become `''` (as Go); `installments` omitted on create is 1 and omitted on update keeps the stored value (Go stored 0); a foreign or missing source account is `FZ404` and a foreign vault card/destination/budget is `FZ403` with Spanish messages (Go answered a generic 500 for most of these); list ordering adds `created_at desc, id desc` as tie-breakers.
 
-### Go parity quirks kept on purpose (none blocks C3; candidates for a later product decision)
+### Go parity quirks kept on purpose (none blocks C3; the pay-card guards and the pocket drift are ACCEPTED by the user, 2026-10-12)
 
 - Creating a transaction never changes a pocket balance, but deleting an income with a `pocket_id` subtracts it from that pocket and deleting an expense adds it back (transfers are untouched). A create/delete cycle on a pocket therefore drifts the pocket balance. Same behavior as Go.
 - `update` never writes `context`; an empty `context` means "unchanged". Balance flags (`exclude_from_balance`, `paid_with_credit_card`) can never be changed by an edit. A canonical card payment keeps type, category, household, card and installments = 1; a card purchase keeps card, budget and installments when the client omits them.
@@ -473,6 +476,13 @@ All RPCs are SECURITY DEFINER with `search_path = ''`, caller identity only from
 - Failures map through `mapPostgrestError`: `FZ423` -> `PeriodClosedFailure`, `FZ403` -> forbidden, `FZ404` -> not found, `FZ400` -> validation.
 - The returned rows are not needed by the interface (`Future<void>`), but they are the committed rows (useful for contract tests).
 
+### C3.b Flutter transactions cutover (FZ_DS_TRANSACTIONS) - default still `http`
+
+- `SupabaseTransactionRepository` (`lib/features/transactions/data/supabase_transaction_repository.dart`) is selected with `--dart-define=FZ_DS_TRANSACTIONS=supabase` and implements the unchanged `TransactionRepository` interface: lists via `fz_list_transactions` (a budget id routes to the history on the server) and `fz_list_household_transactions`; writes via `fz_create_transaction`, `fz_update_transaction`, `fz_delete_transaction` and `fz_pay_credit_card`. No direct table access (the table has no client write grants). Dates are always sent as UTC ISO strings; `updateTransaction` sends the id as `p_id` and strips `id`/`user_id` from the body.
+- All calls go through `supabaseCall` (`withSessionRetry` + `mapPostgrestError`). The UI only shows `Error: $e`, so a `DataFailure` prints its Spanish server message (for example the period-closed message) where the Http repository printed a wrapped Dio exception. No screen branches on the exception type.
+- Tests: transport twins `test/features/transactions/supabase_transaction_repository_test.dart` (RPC names, argument shapes, pagination/limit, UTC dates, FZ423/FZ403/FZ404/FZ400, expired JWT, offline, timeout, SQL text never leaked); shared contract `test/contract/transaction_contract_test.dart` runs the Http and Supabase drivers (7 scenarios each); live suite `test_live/transaction_live_test.dart` (11 tests against the local stack: expense/income balance through the trigger, transfer, update/delete, list filters and order, two-user isolation, validation message, anon denied, pay card 500k - 200k = 300k with source 800k, foreign card forbidden, household member vs outsider, settled period rejects create/update/delete).
+- Not flipped: the default changes in C3.e, after the production apply (C3.c) and the Android smoke test (C3.d).
+
 ### Verified locally
 
 `supabase db reset` OK; `supabase test db`: 10 files, 602 tests pass. Each migration: apply, re-apply x2, down, down x2, re-apply; full chain down 035 -> 034 -> 033 then up 033 -> 034 -> 035; suite green afterwards. Real concurrency check (two psql sessions creating the first household transaction of a new month at the same time, each holding its transaction open for 1.5 s): both succeeded, one `finanzapp_periods` row, both transactions linked to it. The pgTAP file also covers the same-month reuse path.
@@ -483,7 +493,7 @@ Down files: `supabase/rollback/20250101000033_fz_transactions.down.sql`, `...034
 
 Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000033_fz_transactions.sql`, `20250101000034_fz_pay_credit_card.sql`, `20250101000035_fz_transaction_lists.sql`. Prerequisites already in production: 028 (FZ423), 029 (authz helpers), 031/032 (search_path on the six trigger functions).
 
-0. The user must accept the deltas listed above (at least items 1, 2, 3, 4, 5 and 6) before this is applied.
+0. Deltas 1 to 6 above were ACCEPTED by the user on 2026-10-12 (no further acceptance needed).
 1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). The migrations touch only `finanzapp_transactions` (one policy + column grants) and new `fz_*` functions; periods are created lazily by the RPCs.
 2. Pre-checks (all read-only):
 
