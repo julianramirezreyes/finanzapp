@@ -36,19 +36,6 @@ void main() {
     expect(vault, isA<HttpVaultRepository>());
   });
 
-  test('supabase flag is not implemented yet (guarded until C5)', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.vault: 'supabase'},
-      ),
-    );
-    expect(
-      () => container.read(vaultRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-  });
-
   test('fakes implement the interfaces without a transport', () async {
     final VaultRepository vault = FakeVaultRepository();
     expect(await vault.getVaultItems('a'), isEmpty);
