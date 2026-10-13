@@ -602,6 +602,166 @@ rollback;
 5. Go keeps working (it uses the postgres pooler role and bypasses RLS; no trigger or table definition changed): with the existing app build create, edit and delete a transaction and open the dashboard.
 6. C3.d smoke (after C3.b ships a build with `FZ_DS_TRANSACTIONS=supabase`): create an expense, an income and a transfer; edit amount/date/account; delete; pay a credit card (partial); filter the budget history; household transactions wait for C9.
 
+## fz_budgets, fz_reorder_budgets and fz_budget_configs (20250101000036, 20250101000037, 20250101000038, C4.a) - local only until C4.c
+
+Ports `budget_service.go`, `budget_config_service.go` and their handlers. Three migrations, each with a pgTAP file written first (RED observed, then GREEN) and a down file. Nothing was applied to production.
+
+| Object | What it is |
+|---|---|
+| `fz_budgets_select` policy + `finanzapp_budgets` column grants (authenticated) | SELECT own personal budgets (`household_id is null and user_id = uid`) or household budgets as an ACTIVE member (`fz_is_active_member`). SELECT on 17 columns; `current_amount` (stale column) and `order_index` (legacy) are NOT granted. No INSERT/UPDATE/DELETE privilege: every write is an RPC. |
+| `fz_list_budgets(p_household_id uuid default null)` | Go GetBudgets as a JSON array (Go json keys, `amount` exposed as `limit_amount`, computed `current_amount`, archived hidden, ordered by `display_order, category, id`). DEFINER because a household budget sums the rows of BOTH members. NOT in the original C4.a list: the Supabase repository cannot read `current_amount` from the table, so it was added. |
+| `fz_create_budget(p jsonb)` | Go CreateBudget. Keys: `category, amount, period, type, target_amount, target_date, icon, color, months, is_recurrent, household_id`. Returns the row as Go JSON. |
+| `fz_update_budget(p_id uuid, p jsonb)` | Go UpdateBudget (same keys; `household_id`, owner, `display_order`, `is_archived` are never changed). Returns the row. |
+| `fz_delete_budget(p_id uuid)` | Go DeleteBudget: unlinks `finanzapp_transactions.budget_id` and `finanzapp_recurring_payments.budget_id`, then hard-deletes, in one transaction. Go has NO archive endpoint, so there is no archive semantics to port. |
+| `fz_reorder_budgets(p_household_id uuid, p_items jsonb)` | Go personal + household reorder with `expected_order` (RPC-3). Returns void. |
+| `fz_get_budget_config(p_type text, p_household_id uuid default null)` | Go GET /budget-configs/{type}: `household` needs `p_household_id`; anything else is the caller's personal config. Returns the row as Go JSON or SQL `NULL` when none exists (the repository maps NULL to the empty config, like the Go 404). |
+| `fz_upsert_budget_config(p jsonb)` | Go POST /budget-configs with the waterfall validation. Returns the saved row. |
+| `fz_budget_to_json`, `fz_budget_payload`, `fz_budget_config_to_json` | Internal helpers, not executable by clients. |
+| `fz_budget_configs_select` policy + `finanzapp_budget_configs` column grants | SELECT own personal config or a household config as ACTIVE member; SELECT on all 13 columns; no write privilege. |
+
+All callable functions are SECURITY DEFINER with `search_path = ''`, caller identity only from `auth.uid()` (no identity parameter), EXECUTE revoked from public/anon and granted to authenticated. Errors: `FZ401` no session, `FZ400` validation, `FZ403` forbidden, `FZ404` not found, `FZ409` stale reorder. Messages are Spanish.
+
+### Decisions to know
+
+- **Waterfall validation (read from Go source, not guessed):** percentages are REJECTED (never clamped) unless `pct_expense + pct_savings + pct_investment == 100` exactly (FZ400; Go answered 500 with "percentages must sum to 100"). Go does not check individual percentages (a set like -10/60/50 is accepted) and does not validate or clamp `custom_split_a/b` at save time: they are stored as sent and the settlement clamps `custom_split_a` to 0..1 later (RPC-1, C9). The RPC keeps exactly that; only values the column types cannot hold (`numeric(5,4)` split at |x| >= 10, income >= 1e13, fractional percentage) and a missing/unknown `split_method` are FZ400. Spec RPC-4 says "rejected, or clamped exactly as Go does": Go does neither on save.
+- **Row locks, not advisory locks, serialize writes:** Go locks the `finanzapp_users` row (personal) or the `finanzapp_households` row (household) `FOR UPDATE` and then the budget rows in `(display_order, id)` order. The RPCs lock the same rows in the same order, so concurrent reorders serialize against each other AND against the Go API during the transition. Household membership is checked before the household row is locked, so a non-member can never hold that lock.
+- **Reorder error precedence = Go:** the structural JSON pass runs first (types only), then the items are validated in order and the FIRST problem wins (a stale `expected_order` in item 1 beats a duplicate order in item 3). Nothing is written unless the whole batch is valid; the final update is a single statement.
+- Missing, foreign and unauthorized budgets are indistinguishable on update/delete (`FZ404`). In reorder an existing-but-foreign id is `FZ403` and an unknown id is `FZ400` (spec RPC-3 / Go).
+- Go parity kept: personal `display_order` = MAX over ALL own personal rows (archived included) + 1; household = MAX over non-archived + 1; `months <= 0` becomes 1; quota = amount when recurrent else `round(amount / months, 2)`; an unparseable `target_date` (anything but `YYYY-MM-DD`) is ignored; update writes every field from the payload (an absent `target_amount`/`target_date`/`icon`/`color` clears it; `type` and `period` are required); archived budgets can still be edited and deleted by id.
+- **Known quirk (existing trigger, same through Go):** deleting a budget that still has a linked transaction in a settled or locked period fails with `FZ423`, because `check_period_locked` rejects ANY update of such a transaction (Go surfaced a 500). Nothing is deleted or unlinked in that case.
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before the C4.c prod apply
+
+1. **Update and delete need ownership (personal) or ACTIVE household membership.** Go's `UpdateBudget`/`DeleteBudget` accepted a household in ANY status (pending, closed) and also the budget's creator regardless of membership (`user_id = caller`), so a removed member could still edit or delete the household's budgets. Visible effect: the creator of a household budget who is no longer an active member can no longer change it.
+2. **Delete of a missing, foreign or unauthorized budget raises `FZ404`.** Go answered 200 and, worse, unlinked the transactions and recurring payments of a budget the caller did not own BEFORE checking ownership (a data-integrity gap this closes).
+3. **Listing a household's budgets (`fz_list_budgets`) and reading or writing its config (`fz_get_budget_config`, `fz_upsert_budget_config`) require ACTIVE membership.** Go had no check on config reads/writes and none on `GET /budgets?household_id=`. Household config rows never keep a `user_id` (Go kept whatever the client sent).
+4. Smaller: reorder checks household membership before inspecting the batch (Go answered 400 for an empty batch even to an outsider) and rejects an item without `order` (Go decoded it as 0); a missing/invalid `period` or `type` and amounts beyond `numeric(15,2)` are `FZ400` (Go: 400 through CHECK / 500); a user_id of another user in a config payload is `FZ403` (Go parity), the caller's own is accepted.
+
+Optional product hardening, NOT implemented (decide whether you want it): reject negative individual percentages, and reject or clamp `custom_split_a/b` outside 0..1 at save time. Go does neither.
+
+### Hints for C4.b (Dart Supabase repositories)
+
+- `getBudgets({householdId})` = `rpc('fz_list_budgets', params: {'p_household_id': householdId})` (omit when null) -> JSON array for `Budget.fromJson` (keys `limit_amount`, `display_order`, `current_amount`, ...). `createBudget(...)` = `rpc('fz_create_budget', params: {'p': {category, amount, period, type, target_amount, target_date: 'YYYY-MM-DD', icon, color, months, is_recurrent, household_id}})` (same payload as the Http repository). `updateBudget(b, {householdId})` = `rpc('fz_update_budget', params: {'p_id': b.id, 'p': {... same keys ...}})`. `deleteBudget(id)` = `rpc('fz_delete_budget', params: {'p_id': id})`.
+- `reorderBudgets(budgets, {householdId})` = `rpc('fz_reorder_budgets', params: {'p_household_id': householdId, 'p_items': [{id, order: index, expected_order: displayOrder}, ...]})`. Both parameters are required (pass `null` for personal). `FZ409` -> `ConflictFailure` through `mapPostgrestError`; `FZ400` validation; `FZ403` forbidden.
+- `getConfig(type, {householdId})` = `rpc('fz_get_budget_config', params: {'p_type': type, 'p_household_id': householdId})`; a `null` result is the empty `BudgetConfig(id: '', ...)`. `upsertConfig(c)` = `rpc('fz_upsert_budget_config', params: {'p': c.toJson()})` (its `id`, and for household rows its `user_id`, are ignored; `updated_at` is set by the server).
+- Direct table reads are possible (policy + column grants) but `current_amount` is not readable that way; use the RPC.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 13 files, 867 tests pass (baseline before C4.a: 10 files, 602). New files: `10_budgets.test.sql` (129), `11_budget_reorder.test.sql` (63), `12_budget_configs.test.sql` (73). Each migration: apply, re-apply x2, down, down x2, re-apply; chain down 038 -> 037 -> 036 (0 budget functions left) then up 036 -> 037 -> 038; suite green afterwards. Real two-session concurrency check for the reorder (pgTAP is single-session): session 1 reorders and keeps its transaction open for 4 s; session 2 starts 1.5 s later with a payload built on the old orders: it BLOCKED until session 1 committed (2.5 s) and then failed with `FZ409`, orders = session 1's result. pgTAP covers: stale reorder, partial batch, duplicate id/order, out-of-range/missing/fractional order, foreign budget (FZ403), unknown id, archived excluded, household outsider/pending/removed/nonexistent, first-error-wins, replay of an applied payload, whole-payload validation before any write, cross-user isolation, anon and no-session denial, SECURITY DEFINER catalog guard, waterfall cases, atomic rollback of delete.
+
+Down files: `supabase/rollback/20250101000036_fz_budgets.down.sql`, `...037_fz_reorder_budgets.down.sql`, `...038_fz_budget_configs.down.sql` (drop RPCs/helpers, policies and column grants; budget and config rows, unlinked transactions are data and untouched).
+
+### Production apply (C4.c) - user runs, NOT applied by the agent
+
+Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000036_fz_budgets.sql`, `20250101000037_fz_reorder_budgets.sql`, `20250101000038_fz_budget_configs.sql`. Prerequisites already in production: 029 (`fz_is_active_member`), 033 to 035 (`fz_budget_history` keeps working; 036 does not touch it).
+
+0. The intentional deltas above must be ACCEPTED by the user first.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). The migrations touch only grants/policies on `finanzapp_budgets` and `finanzapp_budget_configs` and add new `fz_*` functions; no data changes.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) prerequisite helper exists: expect 1 row
+select proname from pg_proc where pronamespace = 'public'::regnamespace and proname = 'fz_is_active_member';
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_budget_to_json', 'fz_budget_payload', 'fz_list_budgets', 'fz_create_budget', 'fz_update_budget',
+                  'fz_delete_budget', 'fz_reorder_budgets', 'fz_budget_config_to_json', 'fz_get_budget_config',
+                  'fz_upsert_budget_config');
+
+-- (c) no policy yet on the two tables: expect 0 rows
+select tablename, policyname from pg_policies where tablename in ('finanzapp_budgets', 'finanzapp_budget_configs');
+
+-- (d) every column the grants name must exist (a missing one would abort the migration): expect 17 and 13 rows
+select table_name, count(*) from information_schema.columns
+where table_schema = 'public'
+  and ((table_name = 'finanzapp_budgets' and column_name in ('id', 'user_id', 'household_id', 'category', 'amount',
+         'period', 'type', 'target_amount', 'target_date', 'icon', 'color', 'is_archived', 'months', 'is_recurrent',
+         'monthly_quota', 'display_order', 'created_at'))
+    or (table_name = 'finanzapp_budget_configs' and column_name in ('id', 'household_id', 'user_id', 'income_a',
+         'income_b', 'personal_income', 'pct_expense', 'pct_savings', 'pct_investment', 'split_method',
+         'custom_split_a', 'custom_split_b', 'updated_at')))
+group by 1 order by 1;
+
+-- (e) the config upsert uses ON CONFLICT ON CONSTRAINT: both unique constraints must exist by name: expect 2 rows
+select conname from pg_constraint
+where conrelid = 'public.finanzapp_budget_configs'::regclass and conname in ('unique_user_config', 'unique_household_config');
+
+-- (f) config rows that carry BOTH a household and a user (Go kept the client user_id on household rows): info, expect 0.
+--     If > 0 the personal lookup (household_id is null) will not see those rows; tell the agent before applying.
+select count(*) from public.finanzapp_budget_configs where household_id is not null and user_id is not null;
+
+-- (g) household budgets of households that are not active (their creator loses edit access, delta 1): info
+select h.status, count(*) from public.finanzapp_budgets b join public.finanzapp_households h on h.id = b.household_id
+where h.status <> 'active' group by 1;
+
+-- (h) rows the new validation would refuse to re-save (period/type outside the CHECK sets): info, expect 0
+select count(*) from public.finanzapp_budgets
+where period is null or period not in ('monthly', 'yearly') or type is null or type not in ('expense', 'saving', 'investment');
+
+-- (i) nobody is holding locks on the two tables: expect 0
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_budgets', 'finanzapp_budget_configs') and not l.granted;
+```
+
+3. Apply the three files in order (Supabase MCP `execute_sql` / SQL Editor, one file at a time). If a statement times out, check the catalog before retrying (it is idempotent).
+4. Verification (read-only):
+
+```sql
+-- the 7 callable functions: secdef t, search_path "", anon false, authenticated true. The 3 internal helpers: secdef f, auth_exec false.
+select proname, prosecdef, proconfig, has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_budget_to_json', 'fz_budget_payload', 'fz_list_budgets', 'fz_create_budget', 'fz_update_budget',
+                  'fz_delete_budget', 'fz_reorder_budgets', 'fz_budget_config_to_json', 'fz_get_budget_config',
+                  'fz_upsert_budget_config')
+order by proname;
+
+-- total fz_ functions: expect 36 (26 before C4.a + 10); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- policies: expect 2 rows (fz_budget_configs_select, fz_budgets_select; cmd SELECT, roles {authenticated})
+select tablename, policyname, cmd, roles from pg_policies where tablename in ('finanzapp_budgets', 'finanzapp_budget_configs');
+
+-- column grants: authenticated SELECT x17 on budgets and x13 on configs; no INSERT/UPDATE rows; nothing for anon
+select table_name, grantee, privilege_type, count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_budgets', 'finanzapp_budget_configs')
+  and grantee in ('anon', 'authenticated')
+group by 1, 2, 3 order by 1, 2, 3;
+
+-- still no table-level grants on any finanzapp table: expect 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+
+-- every finanzapp table still has RLS on: expect 0
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- row counts unchanged (compare with the pre-apply numbers)
+select (select count(*) from public.finanzapp_budgets) as budgets, (select count(*) from public.finanzapp_budget_configs) as configs;
+
+-- optional read-only functional check as a real user (replace the uuid with your auth user id; rolls back)
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select jsonb_array_length(public.fz_list_budgets());                -- expect = your active personal budgets
+select public.fz_get_budget_config('personal');                    -- your config, or NULL
+select count(*) from public.finanzapp_budgets;                      -- own personal + household budgets visible to you
+rollback;
+```
+
+5. Go keeps working (it uses the postgres pooler role and bypasses RLS; no table definition or trigger changed): with the existing app build list, create, edit, reorder and delete a budget and open the planning screen.
+6. C4.d smoke (after C4.b ships a build with `FZ_DS_BUDGETS=supabase`): create personal and household budgets, edit, delete a budget with movements, reorder personal and household budgets, reorder from two devices/emulators to see the stale-conflict message, save and reload the waterfall configuration (percentages that do not sum to 100 must be refused).
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
