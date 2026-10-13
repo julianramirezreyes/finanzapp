@@ -18,8 +18,24 @@ void main() {
   });
 
   group('DataSourceFlags.resolve', () {
-    test('defaults every repository to http with no defines', () {
+    test('defaults user to supabase and every other repository to http', () {
       final flags = DataSourceFlags.resolve(all: '', byKey: const {});
+      expect(flags.of(RepoKey.user), DataSource.supabase);
+      for (final key in RepoKey.values.where((k) => k != RepoKey.user)) {
+        expect(flags.of(key), DataSource.http, reason: key.name);
+      }
+    });
+
+    test('FZ_DS_USER=http still overrides the supabase default', () {
+      final flags = DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.user: 'http'},
+      );
+      expect(flags.of(RepoKey.user), DataSource.http);
+    });
+
+    test('FZ_DS_ALL=http forces user back to http', () {
+      final flags = DataSourceFlags.resolve(all: 'http', byKey: const {});
       for (final key in RepoKey.values) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
@@ -31,7 +47,10 @@ void main() {
         byKey: const {RepoKey.accounts: 'supabase'},
       );
       expect(flags.of(RepoKey.accounts), DataSource.supabase);
-      for (final key in RepoKey.values.where((k) => k != RepoKey.accounts)) {
+      expect(flags.of(RepoKey.user), DataSource.supabase);
+      for (final key in RepoKey.values.where(
+        (k) => k != RepoKey.accounts && k != RepoKey.user,
+      )) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
     });
@@ -65,11 +84,12 @@ void main() {
   });
 
   group('dataSourceFlagsProvider', () {
-    test('defaults to http for every repository without env vars', () {
+    test('defaults user to supabase and the rest to http without env vars', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final flags = container.read(dataSourceFlagsProvider);
-      for (final key in RepoKey.values) {
+      expect(flags.of(RepoKey.user), DataSource.supabase);
+      for (final key in RepoKey.values.where((k) => k != RepoKey.user)) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
     });

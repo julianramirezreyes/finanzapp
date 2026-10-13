@@ -79,7 +79,9 @@ class DataSourceFlags {
   );
 
   /// Defaults per repository; anything missing is [DataSource.http].
-  static const Map<RepoKey, DataSource> _defaults = {};
+  static const Map<RepoKey, DataSource> _defaults = {
+    RepoKey.user: DataSource.supabase,
+  };
 
   final Map<RepoKey, DataSource> _byRepo;
 

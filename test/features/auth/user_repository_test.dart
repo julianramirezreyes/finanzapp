@@ -30,8 +30,10 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 }
 
 void main() {
-  test('default flags select the Http user implementation', () {
-    final UserRepository repo = _container().read(userRepositoryProvider);
+  test('FZ_DS_USER=http selects the Http user implementation', () {
+    final UserRepository repo = _container(
+      flags: DataSourceFlags.resolve(all: '', byKey: {RepoKey.user: 'http'}),
+    ).read(userRepositoryProvider);
     expect(repo, isA<HttpUserRepository>());
   });
 
