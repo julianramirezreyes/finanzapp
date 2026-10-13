@@ -1,8 +1,10 @@
 import 'package:dio/dio.dart';
 import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
 import 'package:finanzapp_v2/core/data/data_source_flags.dart';
+import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/automation/data/automation_repository.dart';
 import 'package:finanzapp_v2/features/automation/data/http_automation_repository.dart';
+import 'package:finanzapp_v2/features/automation/data/supabase_automation_repository.dart';
 import 'package:finanzapp_v2/features/history/data/history_repository.dart';
 import 'package:finanzapp_v2/features/history/data/http_history_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/http_tax_repository.dart';
@@ -11,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fake_dio_adapter.dart';
+import '../../support/fake_supabase_http.dart';
 import '../../support/fakes/fake_automation_repository.dart';
 import '../../support/fakes/fake_history_repository.dart';
 import '../../support/fakes/fake_tax_repository.dart';
@@ -26,6 +29,7 @@ ProviderContainer _container({DataSourceFlags? flags}) {
   final adapter = FakeDioAdapter(statusCode: 200, responseList: []);
   final container = ProviderContainer(
     overrides: [
+      supabaseClientProvider.overrideWithValue(FakeSupabaseHttp().client),
       dioProvider.overrideWith(() => _FixedDioNotifier(buildFakeDio(adapter))),
       if (flags != null) dataSourceFlagsProvider.overrideWithValue(flags),
     ],
@@ -47,16 +51,23 @@ void main() {
     expect(history, isA<HttpHistoryRepository>());
   });
 
-  test('each supabase flag is guarded independently until its phase', () {
+  test('FZ_DS_AUTOMATION=supabase selects the Supabase implementation', () {
+    final container = _container(
+      flags: DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.automation: 'supabase'},
+      ),
+    );
+    expect(
+      container.read(automationRepositoryProvider),
+      isA<SupabaseAutomationRepository>(),
+    );
+    expect(container.read(taxRepositoryProvider), isA<HttpTaxRepository>());
+  });
+
+  test('tax and history supabase flags stay guarded until their phase', () {
     DataSourceFlags only(RepoKey key) =>
         DataSourceFlags.resolve(all: '', byKey: {key: 'supabase'});
-
-    final automation = _container(flags: only(RepoKey.automation));
-    expect(
-      () => automation.read(automationRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-    expect(automation.read(taxRepositoryProvider), isA<HttpTaxRepository>());
 
     final tax = _container(flags: only(RepoKey.tax));
     expect(
