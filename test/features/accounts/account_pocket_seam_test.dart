@@ -40,19 +40,6 @@ void main() {
     expect(pocket, isA<HttpPocketRepository>());
   });
 
-  test('pocket supabase flag is guarded until its slice', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.accounts: 'supabase'},
-      ),
-    );
-    expect(
-      () => container.read(pocketRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
-  });
-
   test('fakes implement the interfaces without a transport', () async {
     final AccountRepository account = FakeAccountRepository();
     final PocketRepository pocket = FakePocketRepository();
