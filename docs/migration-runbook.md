@@ -154,7 +154,7 @@ with evidence. The flip is its own commit (`feat(<area>): default <area> reposit
 | pgTAP | `supabase db reset && supabase test db` | no (needs local Docker stack) | RLS, RPC, trigger and catalog behavior |
 | Transport | `flutter test test/features test/core` | yes | Supabase impl against `FakeSupabaseHttp` (`test/support/fake_supabase_http.dart`): exact method, path, query, body, error mapping |
 | Contract | `flutter test test/contract` | yes | One shared suite per repository, run against every implementation |
-| Live | `flutter test test_live` with credentials from the environment or `--dart-define` | no (never) | Real local stack with two users; never reads committed secrets |
+| Live | `flutter test test_live --dart-define-from-file=env/local.json` | no (never; lives outside `test/`) | Real local stack with two throwaway users; credentials only from `--dart-define` / the gitignored `env/local.json`; refuses non-local URLs |
 
 A contract variant whose Supabase implementation does not exist yet is registered as a pending driver and
 reported as skipped (`~N` in the test output). A skipped Supabase variant counts as NOT green for this gate.
@@ -276,6 +276,31 @@ where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');  
 ```
 
 6. Go keeps working: it uses the postgres pooler role (bypasses RLS) and the new rows have `full_name = ''`, never NULL. Smoke: log in with the existing app build (Go path) and confirm `/users/me` still loads.
+
+## Live suite (test_live/, created in C1.b)
+
+`test_live/` holds integration tests that run the Supabase repositories against the REAL local stack (PostgREST + GoTrue + RLS + triggers + RPCs). It is not under `test/`, so plain `flutter test` never runs it.
+
+Setup (local stack only; never use hosted credentials):
+
+1. `supabase start` (or `supabase db reset` on a running stack) so the migrations are applied.
+2. Copy `env/local.example.json` to `env/local.json` (gitignored) and fill `SUPABASE_URL` / `SUPABASE_ANON_KEY` from `supabase status`. Only the anon key is needed: the suite signs up throwaway users (`fz-live-<random>@example.com`, random passwords generated in memory per run, never printed or stored) through the normal auth API; local email confirmation is disabled in `supabase/config.toml`.
+3. `flutter test test_live --dart-define-from-file=env/local.json`
+
+Behavior:
+
+- Without the defines every live test is reported as skipped with a hint.
+- `LiveConfig` (`test_live/support/local_guard.dart`, unit-tested in `test/test_live_support/`) refuses any URL whose host is not loopback, so throwaway users can never be created in a hosted project.
+- `test_live/support/live_harness.dart` provides `LiveHarness.signUp()` and `LiveHarness.twoUsers()` (independent clients and sessions) for isolation checks in later phases.
+- Throwaway users stay in the local database until the next `supabase db reset`.
+- If the stack's API gateway (Kong) stops answering from the host after `supabase start` (the known post-start hang), `supabase db reset` restarts the containers; if requests still time out, restart the stack before running the live suite.
+
+## C1.b Flutter user cutover (FZ_DS_USER) - default still `http`
+
+- `SupabaseUserRepository` (`getMe`, `updateProfile`, `ensureProvisioned`) is selected with `--dart-define=FZ_DS_USER=supabase`. Reads/updates go through PostgREST on `finanzapp_users` filtered by the session user, with `withSessionRetry` and `mapPostgrestError`.
+- `userProvisioningProvider` (`auth_controller.dart`, primed in `main.dart`) calls `fz_ensure_current_user` on `signedIn` and when a persisted session is restored, only when the flag is `supabase`; failures are logged and never block the session.
+- Shared contract: `test/contract/user_contract.dart` runs against the Http and Supabase drivers (no skipped Supabase variant for `user`).
+- Not flipped: the default changes in C1.e, after the production apply (C1.c) and the Android smoke test (C1.d).
 
 ## T0.7 Production backup (2026-10-12)
 
