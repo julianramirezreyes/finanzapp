@@ -2,14 +2,18 @@ import 'package:dio/dio.dart';
 import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
 import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/core/data/data_source_flags.dart';
+import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/http_budget_config_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/http_budget_repository.dart';
+import 'package:finanzapp_v2/features/budgets/data/supabase_budget_config_repository.dart';
+import 'package:finanzapp_v2/features/budgets/data/supabase_budget_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fake_dio_adapter.dart';
+import '../../support/fake_supabase_http.dart';
 import '../../support/fakes/fake_budget_config_repository.dart';
 import '../../support/fakes/fake_budget_repository.dart';
 
@@ -24,6 +28,7 @@ ProviderContainer _container({DataSourceFlags? flags}) {
   final adapter = FakeDioAdapter(statusCode: 200, responseList: []);
   final container = ProviderContainer(
     overrides: [
+      supabaseClientProvider.overrideWithValue(FakeSupabaseHttp().client),
       dioProvider.overrideWith(() => _FixedDioNotifier(buildFakeDio(adapter))),
       if (flags != null) dataSourceFlagsProvider.overrideWithValue(flags),
     ],
@@ -33,14 +38,31 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 }
 
 void main() {
-  test('default flags select the Http budget implementations', () {
-    final container = _container();
+  test('FZ_DS_BUDGETS=http selects the Http budget implementations', () {
+    final container = _container(
+      flags: DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.budgets: 'http'},
+      ),
+    );
     final BudgetRepository budget = container.read(budgetRepositoryProvider);
     final BudgetConfigRepository config = container.read(
       budgetConfigRepositoryProvider,
     );
     expect(budget, isA<HttpBudgetRepository>());
     expect(config, isA<HttpBudgetConfigRepository>());
+  });
+
+  test('default flags select the Supabase budget implementations', () {
+    final container = _container();
+    expect(
+      container.read(budgetRepositoryProvider),
+      isA<SupabaseBudgetRepository>(),
+    );
+    expect(
+      container.read(budgetConfigRepositoryProvider),
+      isA<SupabaseBudgetConfigRepository>(),
+    );
   });
 
   test('fakes implement the interfaces without a transport', () async {
