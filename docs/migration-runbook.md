@@ -773,6 +773,166 @@ rollback;
 5. Go keeps working (it uses the postgres pooler role and bypasses RLS; no table definition or trigger changed): with the existing app build list, create, edit, reorder and delete a budget and open the planning screen.
 6. C4.d smoke (after C4.b ships a build with `FZ_DS_BUDGETS=supabase`): create personal and household budgets, edit, delete a budget with movements, reorder personal and household budgets, reorder from two devices/emulators to see the stale-conflict message, save and reload the waterfall configuration (percentages that do not sum to 100 must be refused).
 
+## fz_vault and fz_assets (20250101000039, 20250101000040, C5.a) - local only until C5.c
+
+Local only. Ports `vault_service.go` / `vault_handler.go` and `asset_service.go` / `asset_handler.go`. Both tables already have RLS on and no grants (027); these migrations add ONE SELECT policy and column-level SELECT grants each, plus SECURITY DEFINER RPCs (`search_path = ''`, identity only from `auth.uid()`, EXECUTE `authenticated` only). The client has NO direct INSERT/UPDATE/DELETE on either table (the accounts pattern).
+
+| Object | Kind | Go source |
+|---|---|---|
+| `fz_vault_days_until_cutoff(timestamptz, int[])` | pure IMMUTABLE helper (INVOKER) | `GetVaultDebtSummary` cutoff loop, array order kept |
+| `fz_create_vault_item(account, title, data text, is_card)` | RPC, returns the Go item JSON (`data` as a STRING) | `CreateVaultItem` |
+| `fz_update_vault_item(item, title, data text, is_card)` | RPC, returns the item JSON | `UpdateVaultItem` |
+| `fz_delete_vault_item(item)` | RPC, `FZ412` when the card has movements | `DeleteVaultItem` |
+| `fz_archive_vault_item(item)` | RPC | `ArchiveVaultItem` |
+| `fz_settle_vault_card(item)` -> numeric | RPC, idempotent (0 on the second call) | `SettleVaultCardDebt` |
+| `fz_vault_debt_summary(account)` -> jsonb array | RPC | `GetVaultDebtSummary` |
+| `fz_create_asset(name, value, type, is_taxable)`, `fz_update_asset(id, ...)`, `fz_delete_asset(id)` | RPCs | `CreateAsset`, `UpdateAsset`, `DeleteAsset` |
+| policy `fz_vault_select_own` (live items of accounts you own), `fz_assets_select_own` (`user_id = auth.uid()`) | SELECT, `authenticated` | `GetVaultItems`, `GetAssets` |
+
+### Decisions to know
+
+- Writes are RPC-only (design D5 listed direct INSERT/UPDATE for vault and CRUD for assets). Reason: vault payloads are secret, `finanzapp_assets.id` has no default, and the value rule must run first. Reads stay direct (RLS is the ceiling; the client still filters `account_id` and `deleted_at is null`).
+- Missing, foreign and archived items are indistinguishable (`FZ403`), like Go's `ErrVaultItemForbidden`: the existence of a card or of its movements never leaks to another user (a foreign card with movements answers `FZ403`, not `FZ412`).
+- Delete is race-safe without SERIALIZABLE: it locks the card row `FOR UPDATE`, then checks movements. A movement insert takes `FOR KEY SHARE` on the card through the `vault_card_id` foreign key, which conflicts with that lock. So either the delete sees the committed movement (`FZ412`) or the insert fails on the foreign key after the delete committed (`23503`): history is never destroyed. Settle takes the same lock, so two settles serialize and the second returns 0.
+- Debt = SUM(card purchases: `type='expense' and paid_with_credit_card`) minus SUM(payments: `type='expense' and category='Pago Tarjeta' and not paid_with_credit_card`), keyed by `vault_card_id`, clamped at 0; month debt adds `date >= start of the Bogota month`. This is exactly what `fz_pay_credit_card` writes (pgTAP: debt 500k, pay 200k -> 300k, settle returns 300k, then 0). A card counts as credit only when its JSON `data.card_type` is the string `credit` (not the `card_type` column), `is_card` is true and it is not archived.
+- Settle writes ONE forgiveness row: account = the card owner account, `Pago Tarjeta`, description `Saldo de deuda (perdón)`, date now, `paid_with_credit_card=false`, `exclude_from_balance=true` (no cash moved). The response is the numeric amount (Go answered `{"settled_amount": x}`).
+- Go parity quirks kept on purpose: `fz_update_asset` / `fz_delete_asset` are silent no-ops on a missing or foreign id (update returns `null`); empty name/type are accepted; `cutoff_days` keep their stored order, so the "next cutoff" is the first element greater than today in array order (else days left in the month + the first element); installments `3.9` truncates to 3; a negative or already-settled debt settles as 0.
+
+### Intentional deltas vs the Go API - need user acceptance before the prod apply (C5.c)
+
+1. **Archived cards can no longer be deleted by id.** Go's `DeleteVaultItem` ownership check (account join) ignored `deleted_at`, so the owner could hard-delete an archived card that had no movements. Now an archived card is `FZ403` for delete, update, settle and archive (same as Go's update/settle/archive). Effect: an archived card without movements stays in the table (invisible to the client) instead of being removable. Note: ownership itself was already checked in Go for every operation (delete and archive by owner account); the only gap closed is `deleted_at`.
+2. **Reading the vault of an account that is not yours returns an empty list** (Go: 403), because the read is a direct RLS-filtered SELECT. The debt summary RPC still answers `FZ403` for a foreign or missing account. The UI never requests foreign accounts.
+3. **Input validation is explicit.** Invalid JSON / empty `data` or a null title on a vault item, and for assets a null name/type/value, a name over 255 chars, a type over 50, NaN or a value outside numeric(15,2), now raise `FZ400` (Go: unmapped 500 from the database). Asset `value < 0` was already a 400 in Go.
+4. **Debt summary shape:** an account without credit cards returns `[]` (Go: JSON `null`) and a card without cutoff days returns `cutoff_days: []` (Go: `null`). The Dart consumer already tolerates both.
+5. **Response shapes:** `fz_settle_vault_card` returns a bare number; vault create/update return the item with `data` as a JSON string (Go parity) but JSON-normalized (key order/spaces may differ); `fz_create_asset` returns the real stored row (Go echoed a zero `created_at`).
+
+### Hints for C5.b (Dart Supabase repositories)
+
+- `getVaultItems(accountId)`: direct `from('finanzapp_account_vault').select('id, account_id, title, data:data::text, is_card, card_type, created_at, updated_at').eq('account_id', id).is_('deleted_at', null).order('created_at', ascending: false)`. PostgREST returns `data` as an OBJECT unless cast: the cast above (or `jsonEncode`) is needed because `VaultItem.fromJson` expects a String.
+- `createVaultItem` = `rpc('fz_create_vault_item', params: {'p_account_id', 'p_title', 'p_data', 'p_is_card'})`; `updateVaultItem(accountId, itemId, ...)` = `rpc('fz_update_vault_item', params: {'p_item_id', 'p_title', 'p_data', 'p_is_card'})` (`accountId` is not needed); `deleteVaultItem` = `rpc('fz_delete_vault_item', params: {'p_item_id'})` (`FZ412` -> `HasMovementsFailure` through `mapPostgrestError`, which makes `vault_screen.dart` offer settle + archive); `archiveCard` = `rpc('fz_archive_vault_item', params: {'p_item_id'})`; `settleCardDebt` = `rpc('fz_settle_vault_card', params: {'p_item_id'})` -> number; `getVaultDebtSummary` = `rpc('fz_vault_debt_summary', params: {'p_account_id'})` -> list of maps with `vault_card_id, card_title, total_debt, month_debt, cutoff_days, days_until_cutoff, installments`.
+- Assets: `getAssets()` = direct `from('finanzapp_assets').select().eq('user_id', uid).order('created_at', ascending: false)` (explicit owner filter, RLS is only the ceiling); `createAsset` = `rpc('fz_create_asset', params: {'p_name', 'p_value', 'p_type', 'p_is_taxable'})`; `updateAsset(id, ...)` = `rpc('fz_update_asset', params: {'p_id', 'p_name', 'p_value', 'p_type', 'p_is_taxable'})`; `deleteAsset` = `rpc('fz_delete_asset', params: {'p_id'})`.
+- Flags: `FZ_DS_VAULT` and `FZ_DS_ASSETS` are independent; both stay `http` until C5.e.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 15 files, 1098 tests pass (baseline before C5.a: 13 files, 867). New files: `13_vault.test.sql` (162), `14_assets.test.sql` (69). RED observed first for both (missing functions/policies). Each migration: apply, re-apply, down, down again, re-apply; chain down 040 -> 039 (0 vault/asset functions, policies and grants left) then up 039 -> 040; suite green afterwards. Real two-session concurrency check against the local database (pgTAP is single-session): (1) settle holds the card lock 3 s, a delete started 1 s later BLOCKED and then failed with `FZ412` (the forgiveness row), card and rows intact; (2) two concurrent settles of a 700 debt: first returned 700.00, second returned 0, exactly one forgiveness row; (3) delete holds the lock while a charge to the same card is attempted: the charge failed on the foreign key after the delete committed, card gone, no orphan movement; (4) a charge in an open transaction first, then a delete: the delete BLOCKED and then failed with `FZ412`, card and charge intact.
+
+Down files: `supabase/rollback/20250101000039_fz_vault.down.sql`, `20250101000040_fz_assets.down.sql` (drop RPCs/helper, policy and column grants; vault rows, archive flags, forgiveness transactions and assets are data and untouched).
+
+### Production apply (C5.c) - user runs, NOT applied by the agent
+
+Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000039_fz_vault.sql`, `20250101000040_fz_assets.sql`. Prerequisites already in production: 029 (`fz_owns_account`, `fz_owns_vault_item`), 031 (`fz_bogota_month_start`), 033/034 (transactions and `fz_pay_credit_card`).
+
+0. The intentional deltas above (1 to 5) must be ACCEPTED by the user first; nothing else blocks the apply.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). The migrations only add grants/policies on `finanzapp_account_vault` and `finanzapp_assets` and new `fz_*` functions; no data changes.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) prerequisites exist: expect 3 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_owns_account', 'fz_owns_vault_item', 'fz_bogota_month_start');
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_vault_days_until_cutoff', 'fz_create_vault_item', 'fz_update_vault_item', 'fz_delete_vault_item',
+                  'fz_archive_vault_item', 'fz_settle_vault_card', 'fz_vault_debt_summary',
+                  'fz_create_asset', 'fz_update_asset', 'fz_delete_asset');
+
+-- (c) no policy yet on the two tables: expect 0 rows
+select tablename, policyname from pg_policies where tablename in ('finanzapp_account_vault', 'finanzapp_assets');
+
+-- (d) every column the grants name must exist (a missing one would abort the migration): expect 9 and 8
+select table_name, count(*) from information_schema.columns
+where table_schema = 'public'
+  and ((table_name = 'finanzapp_account_vault' and column_name in ('id', 'account_id', 'title', 'data', 'is_card',
+         'card_type', 'created_at', 'updated_at', 'deleted_at'))
+    or (table_name = 'finanzapp_assets' and column_name in ('id', 'user_id', 'name', 'value', 'type', 'is_taxable',
+         'created_at', 'updated_at')))
+group by 1 order by 1;
+
+-- (e) data shape, info only: vault rows, archived rows, and archived rows WITHOUT movements (delta 1: these stay
+--     undeletable from the client). The 'data' column type must be jsonb.
+select count(*) as vault_rows, count(*) filter (where deleted_at is not null) as archived,
+       count(*) filter (where deleted_at is not null
+         and not exists (select 1 from public.finanzapp_transactions t where t.vault_card_id = v.id)) as archived_without_movements,
+       count(*) filter (where jsonb_typeof(data) <> 'object') as data_not_object
+from public.finanzapp_account_vault v;
+select data_type from information_schema.columns where table_name = 'finanzapp_account_vault' and column_name = 'data';
+
+-- (f) assets that the new bounds would refuse to re-save: expect 0 (info)
+select count(*) from public.finanzapp_assets where value < 0 or char_length(name) > 255 or char_length(type) > 50;
+
+-- (g) baseline numbers to compare AFTER the apply: derived debt per live credit card exactly as Go computes it
+select v.id, v.title,
+       greatest(coalesce(sum(t.amount) filter (where t.type = 'expense' and t.paid_with_credit_card = true), 0)
+              - coalesce(sum(t.amount) filter (where t.type = 'expense' and t.category = 'Pago Tarjeta' and t.paid_with_credit_card = false), 0), 0) as total_debt
+from public.finanzapp_account_vault v left join public.finanzapp_transactions t on t.vault_card_id = v.id
+where v.deleted_at is null and v.is_card and jsonb_typeof(v.data) = 'object' and v.data ->> 'card_type' = 'credit'
+group by v.id, v.title order by v.title;
+select (select count(*) from public.finanzapp_account_vault) as vault, (select count(*) from public.finanzapp_assets) as assets;
+
+-- (h) nobody is holding locks on the two tables: expect 0
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_account_vault', 'finanzapp_assets') and not l.granted;
+```
+
+3. Apply the two files in order (Supabase MCP `execute_sql` / SQL Editor, one file at a time). If a statement times out, check the catalog before retrying (it is idempotent).
+4. Verification (read-only):
+
+```sql
+-- the 10 new functions: secdef t (helper f), search_path "" (helper too), anon false, authenticated true
+select proname, prosecdef, proconfig, has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_vault_days_until_cutoff', 'fz_create_vault_item', 'fz_update_vault_item', 'fz_delete_vault_item',
+                  'fz_archive_vault_item', 'fz_settle_vault_card', 'fz_vault_debt_summary',
+                  'fz_create_asset', 'fz_update_asset', 'fz_delete_asset')
+order by proname;
+
+-- total fz_ functions: expect 46 (36 before C5.a + 10); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- policies: expect 2 rows (fz_vault_select_own, fz_assets_select_own; cmd SELECT, roles {authenticated})
+select tablename, policyname, cmd, roles from pg_policies where tablename in ('finanzapp_account_vault', 'finanzapp_assets');
+
+-- column grants: authenticated SELECT x9 on vault and x8 on assets; no INSERT/UPDATE rows; nothing for anon
+select table_name, grantee, privilege_type, count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_account_vault', 'finanzapp_assets')
+  and grantee in ('anon', 'authenticated')
+group by 1, 2, 3 order by 1, 2, 3;
+
+-- still no table-level grants on any finanzapp table: expect 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+
+-- every finanzapp table still has RLS on: expect 0
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- row counts unchanged (compare with the pre-apply numbers (g))
+select (select count(*) from public.finanzapp_account_vault) as vault, (select count(*) from public.finanzapp_assets) as assets;
+
+-- optional read-only functional check as a real user (replace both uuids; rolls back). Debt must equal pre-check (g).
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select public.fz_vault_debt_summary('<one-of-your-account-uuids-with-cards>');   -- total_debt per card = pre-check (g)
+select count(*) from public.finanzapp_account_vault;                              -- your live items only
+select count(*) from public.finanzapp_assets;                                     -- your assets only
+rollback;
+```
+
+5. Go keeps working (postgres pooler role bypasses RLS; no table definition or trigger changed): with the existing app build open the vault, add and edit an item, view the debt summary and the assets list.
+6. C5.d smoke (after C5.b ships a build with `FZ_DS_VAULT=supabase FZ_DS_ASSETS=supabase`): add and edit a card and a secure item; open the vault debt view and compare with the Go build; delete a card WITHOUT movements; delete a card WITH movements (the settle-and-archive offer must appear), settle (debt goes to 0, cash balances unchanged), archive (card disappears, its movements stay); settle twice (second does nothing); create, edit and delete an asset and a negative-value attempt (must be refused).
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
