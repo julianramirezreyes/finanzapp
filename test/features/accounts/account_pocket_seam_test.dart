@@ -40,16 +40,12 @@ void main() {
     expect(pocket, isA<HttpPocketRepository>());
   });
 
-  test('supabase flag is not implemented yet (guarded until C2)', () {
+  test('pocket supabase flag is guarded until its slice', () {
     final container = _container(
       flags: DataSourceFlags.resolve(
         all: '',
         byKey: {RepoKey.accounts: 'supabase'},
       ),
-    );
-    expect(
-      () => container.read(accountRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
     );
     expect(
       () => container.read(pocketRepositoryProvider),

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Builds an [AccountRepository] wired to a controllable backend double.
 ///
-/// One driver per implementation (Http today, Supabase from C2.b). The
+/// One driver per implementation (Http and Supabase). The
 /// contract only talks to the repository interface, so every implementation
 /// is held to the same observable behavior.
 abstract class AccountContractDriver {
@@ -16,28 +16,10 @@ abstract class AccountContractDriver {
   String? get skipReason => null;
 
   /// A repository whose backend currently holds [accounts].
-  AccountRepository withAccounts(List<Account> accounts);
+  Future<AccountRepository> withAccounts(List<Account> accounts);
 
   /// A repository whose backend rejects every call with a server error.
-  AccountRepository failing();
-}
-
-/// A driver for an implementation that does not exist yet.
-class PendingAccountDriver implements AccountContractDriver {
-  const PendingAccountDriver(this.name);
-
-  @override
-  final String name;
-
-  @override
-  String get skipReason => '$name is not implemented yet (pending C2.b)';
-
-  @override
-  AccountRepository withAccounts(List<Account> accounts) =>
-      throw UnimplementedError(skipReason);
-
-  @override
-  AccountRepository failing() => throw UnimplementedError(skipReason);
+  Future<AccountRepository> failing();
 }
 
 Account _account(String id, {double balance = 0}) => Account(
@@ -52,7 +34,7 @@ Account _account(String id, {double balance = 0}) => Account(
 void runAccountContract(AccountContractDriver driver) {
   group('${driver.name} satisfies the AccountRepository contract', () {
     test('getAccounts returns the stored accounts', () async {
-      final repo = driver.withAccounts([
+      final repo = await driver.withAccounts([
         _account('acc-1', balance: 1500),
         _account('acc-2'),
       ]);
@@ -65,27 +47,44 @@ void runAccountContract(AccountContractDriver driver) {
     });
 
     test('getAccounts returns an empty list when there are none', () async {
-      final repo = driver.withAccounts(const []);
+      final repo = await driver.withAccounts(const []);
 
       expect(await repo.getAccounts(), isEmpty);
     });
 
     test('reorderAccounts completes for a valid order', () async {
-      final repo = driver.withAccounts([_account('acc-1'), _account('acc-2')]);
+      final repo = await driver.withAccounts([
+        _account('acc-1'),
+        _account('acc-2'),
+      ]);
 
       await repo.reorderAccounts([_account('acc-2'), _account('acc-1')]);
     });
 
+    test('createAccount and deleteAccount complete', () async {
+      final repo = await driver.withAccounts([_account('acc-1')]);
+
+      await repo.createAccount('Nueva', 'savings', 'COP', 1000);
+      await repo.deleteAccount('acc-1');
+    });
+
     test('getAccounts surfaces backend failures as exceptions', () async {
-      final repo = driver.failing();
+      final repo = await driver.failing();
 
       expect(repo.getAccounts(), throwsException);
     });
 
     test('reorderAccounts surfaces backend failures as exceptions', () async {
-      final repo = driver.failing();
+      final repo = await driver.failing();
 
       expect(repo.reorderAccounts([_account('acc-1')]), throwsException);
+    });
+
+    test('write operations surface backend failures as exceptions', () async {
+      final repo = await driver.failing();
+
+      expect(repo.createAccount('x', 'cash', 'COP', 0), throwsException);
+      expect(repo.deleteAccount('acc-1'), throwsException);
     });
   }, skip: driver.skipReason);
 }

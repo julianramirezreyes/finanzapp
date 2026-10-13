@@ -14,7 +14,7 @@ class HttpAccountDriver implements AccountContractDriver {
   String? get skipReason => null;
 
   @override
-  AccountRepository withAccounts(List<Account> accounts) {
+  Future<AccountRepository> withAccounts(List<Account> accounts) async {
     final adapter = FakeDioAdapter(
       statusCode: 200,
       responseList: accounts.map((a) => a.toJson()).toList(),
@@ -23,7 +23,7 @@ class HttpAccountDriver implements AccountContractDriver {
   }
 
   @override
-  AccountRepository failing() {
+  Future<AccountRepository> failing() async {
     final adapter = FakeDioAdapter(statusCode: 500, responseJson: {});
     return HttpAccountRepository(buildFakeDio(adapter));
   }
