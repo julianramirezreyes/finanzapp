@@ -328,6 +328,14 @@ All RPCs are SECURITY DEFINER with `search_path = ''`, caller identity only from
 
 Down files: `supabase/rollback/20250101000031_fz_accounts.down.sql`, `supabase/rollback/20250101000032_fz_pockets.down.sql` (drop RPCs, helpers, policies, column grants, constraint; reset trigger function `search_path`; data untouched). Verified locally for both: apply, re-apply, down, down x2, re-apply; suite green afterwards.
 
+### C2.b Flutter accounts + pockets cutover (FZ_DS_ACCOUNTS) - default still `http`
+
+- `SupabaseAccountRepository` and `SupabasePocketRepository` are selected with `--dart-define=FZ_DS_ACCOUNTS=supabase` (one key covers both). Reads use PostgREST with an explicit owner filter (`user_id = session user`; pockets through an inner join on the parent account); writes use the `fz_*` RPCs, except the account UPDATE of the five granted columns and the pocket rename (`name`).
+- Both go through `withSessionRetry` + `mapPostgrestError` (`lib/core/supabase/supabase_call.dart`). Pocket timestamps read from the table have no offset and are parsed as UTC.
+- `getDebtSummary` and `getAccountWithPockets` keep returning maps with the Go keys (`total_debt`, `month_debt`, `days_until_cutoff`; account fields + `pockets` + `total_value`).
+- Tests: transport twins `test/features/accounts/supabase_{account,pocket}_repository_test.dart`; shared contracts `test/contract/{account,pocket}_contract_test.dart` run the Http and Supabase drivers; live suite `test_live/account_pocket_live_test.dart` (two users: isolation, create credit/non-credit with initial balance, soft delete, reorder, debt summary, pocket deposit/withdraw/rename/delete, withdraw above balance, anon denied). The debt summary live test only covers a card without expenses and the non-credit rejection: authenticated clients cannot insert transactions until C3 (the sum itself is covered by pgTAP `05_accounts`).
+- Not flipped: the default changes in C2.e, after the production apply (C2.c) and the Android smoke test (C2.d).
+
 ### Production apply (C2.c) - user runs, NOT applied by the agent
 
 Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000031_fz_accounts.sql`, then `supabase/migrations/20250101000032_fz_pockets.sql`.
