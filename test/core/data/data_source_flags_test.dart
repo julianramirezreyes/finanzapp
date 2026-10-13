@@ -18,12 +18,24 @@ void main() {
   });
 
   group('DataSourceFlags.resolve', () {
-    test('defaults user to supabase and every other repository to http', () {
+    test('defaults user and accounts to supabase, the rest to http', () {
       final flags = DataSourceFlags.resolve(all: '', byKey: const {});
       expect(flags.of(RepoKey.user), DataSource.supabase);
-      for (final key in RepoKey.values.where((k) => k != RepoKey.user)) {
+      expect(flags.of(RepoKey.accounts), DataSource.supabase);
+      for (final key in RepoKey.values.where(
+        (k) => k != RepoKey.user && k != RepoKey.accounts,
+      )) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
+    });
+
+    test('FZ_DS_ACCOUNTS=http still overrides the supabase default', () {
+      final flags = DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.accounts: 'http'},
+      );
+      expect(flags.of(RepoKey.accounts), DataSource.http);
+      expect(flags.of(RepoKey.user), DataSource.supabase);
     });
 
     test('FZ_DS_USER=http still overrides the supabase default', () {
@@ -44,12 +56,16 @@ void main() {
     test('each key is independent', () {
       final flags = DataSourceFlags.resolve(
         all: '',
-        byKey: const {RepoKey.accounts: 'supabase'},
+        byKey: const {RepoKey.transactions: 'supabase'},
       );
-      expect(flags.of(RepoKey.accounts), DataSource.supabase);
+      expect(flags.of(RepoKey.transactions), DataSource.supabase);
       expect(flags.of(RepoKey.user), DataSource.supabase);
+      expect(flags.of(RepoKey.accounts), DataSource.supabase);
       for (final key in RepoKey.values.where(
-        (k) => k != RepoKey.accounts && k != RepoKey.user,
+        (k) =>
+            k != RepoKey.transactions &&
+            k != RepoKey.user &&
+            k != RepoKey.accounts,
       )) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
@@ -84,12 +100,15 @@ void main() {
   });
 
   group('dataSourceFlagsProvider', () {
-    test('defaults user to supabase and the rest to http without env vars', () {
+    test('defaults user and accounts to supabase, the rest to http', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final flags = container.read(dataSourceFlagsProvider);
       expect(flags.of(RepoKey.user), DataSource.supabase);
-      for (final key in RepoKey.values.where((k) => k != RepoKey.user)) {
+      expect(flags.of(RepoKey.accounts), DataSource.supabase);
+      for (final key in RepoKey.values.where(
+        (k) => k != RepoKey.user && k != RepoKey.accounts,
+      )) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
     });

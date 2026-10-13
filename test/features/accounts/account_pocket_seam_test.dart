@@ -32,8 +32,13 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 }
 
 void main() {
-  test('default flags select the Http account and pocket implementations', () {
-    final container = _container();
+  test('FZ_DS_ACCOUNTS=http selects the Http account and pocket impls', () {
+    final container = _container(
+      flags: DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.accounts: 'http'},
+      ),
+    );
     final AccountRepository account = container.read(accountRepositoryProvider);
     final PocketRepository pocket = container.read(pocketRepositoryProvider);
     expect(account, isA<HttpAccountRepository>());
