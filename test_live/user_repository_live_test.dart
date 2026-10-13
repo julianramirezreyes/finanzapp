@@ -13,15 +13,29 @@ import 'support/live_harness.dart';
 /// `flutter test`.
 void main() {
   group('SupabaseUserRepository against the local stack', () {
-    test('signup is provisioned by the trigger (AUTH-1)', () async {
-      final a = await LiveHarness.signUp(fullName: 'Ana Live');
+    test(
+      'signup creates no profile; sign-in provisioning does (AUTH-1)',
+      () async {
+        final a = await LiveHarness.signUp(
+          fullName: 'Ana Live',
+          provision: false,
+        );
 
-      final profile = await SupabaseUserRepository(a.client).getMe();
+        final before = await a.client
+            .from('finanzapp_users')
+            .select('id')
+            .eq('id', a.id);
+        expect(before, isEmpty, reason: 'no trigger on auth.users');
 
-      expect(profile.id, a.id);
-      expect(profile.email, a.email);
-      expect(profile.fullName, 'Ana Live');
-    });
+        await SupabaseUserRepository(a.client).ensureProvisioned();
+
+        final profile = await SupabaseUserRepository(a.client).getMe();
+
+        expect(profile.id, a.id);
+        expect(profile.email, a.email);
+        expect(profile.fullName, 'Ana Live');
+      },
+    );
 
     test('ensureProvisioned is idempotent and keeps one row', () async {
       final a = await LiveHarness.signUp();

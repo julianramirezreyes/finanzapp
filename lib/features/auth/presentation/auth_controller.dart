@@ -21,8 +21,8 @@ final userProvider = Provider<User?>((ref) {
   return authState.asData?.value.session?.user;
 });
 
-/// Makes sure the signed-in user has a `finanzapp_users` row (idempotent
-/// fallback for the signup trigger; Go middleware parity, spec RPC-12).
+/// Makes sure the signed-in user has a `finanzapp_users` row (idempotent JIT
+/// provisioning; there is no signup trigger. Go middleware parity, RPC-12).
 ///
 /// Runs once per sign-in, and once when a persisted session is restored at
 /// startup. Only active when the user repository is switched to Supabase; with

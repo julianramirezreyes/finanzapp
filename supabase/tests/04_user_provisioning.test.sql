@@ -1,39 +1,38 @@
 -- pgTAP: user provisioning and finanzapp_users access (C1.a; spec RPC-12, AUTH-1, AUTH-4, RLS-2).
--- Covers: auth.users trigger (defensive, never raises), idempotent backfill, fz_ensure_current_user,
+-- Decision: JIT-only provisioning (parity with the Go middleware). No trigger on auth.users and no backfill,
+-- because project BDJR is shared with other apps. Covers: absence of trigger/backfill, fz_ensure_current_user,
 -- finanzapp_users read policy (own + partner) and the column-level grants.
 begin;
-select plan(56);
+select plan(44);
 
--- Fixed ids: S* signups, L legacy row, E1/E2 email collision, G* legacy auth users, H ensure user,
--- A/B/P/X/C access fixtures (A-B active household, A-P pending, A-X closed, C outsider).
+-- Fixed ids: a5/a6/a8 plain auth users, e1/e2 email collision, c5 ensure user, d1..d5 access fixtures
+-- (d1-d2 active household, d1-d3 pending, d4-d1 closed, d5 outsider).
 -- ---------------------------------------------------------------------------------------------
 -- Catalog and privilege checks (superuser).
 -- ---------------------------------------------------------------------------------------------
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname = 'fz_handle_new_user'
-              and p.prosecdef and p.prorettype = 'trigger'::regtype
-              and p.proconfig @> array['search_path=""']),
-  1, 'fz_handle_new_user exists: SECURITY DEFINER, returns trigger, search_path pinned to empty');
+            where n.nspname = 'public' and p.proname in ('fz_handle_new_user', 'fz_backfill_finanzapp_users')),
+  0, 'no trigger function and no backfill function exist (JIT-only decision)');
 
 select is((select count(*)::int from pg_trigger t
-            where t.tgrelid = 'auth.users'::regclass and t.tgname = 'fz_on_auth_user_created'
-              and not t.tgisinternal and t.tgenabled = 'O'
-              and (t.tgtype & 1) = 1      -- FOR EACH ROW
-              and (t.tgtype & 2) = 0      -- AFTER (not BEFORE)
-              and (t.tgtype & 4) <> 0),   -- INSERT
-  1, 'trigger fz_on_auth_user_created is an enabled AFTER INSERT row trigger on auth.users');
+            where t.tgrelid = 'auth.users'::regclass and t.tgname = 'fz_on_auth_user_created'),
+  0, 'trigger fz_on_auth_user_created does not exist on auth.users');
 
-select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in ('fz_handle_new_user', 'fz_backfill_finanzapp_users')
-              and (has_function_privilege('anon', p.oid, 'execute')
-                or has_function_privilege('authenticated', p.oid, 'execute')
-                or has_function_privilege('public', p.oid, 'execute'))),
-  0, 'trigger function and backfill are not executable by anon, authenticated or PUBLIC');
+select is((select count(*)::int from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+                                      join pg_namespace n on n.oid = p.pronamespace
+            where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal
+              and n.nspname = 'public' and p.proname like 'fz\_%'),
+  0, 'no FinanzApp trigger of any kind on auth.users');
 
 select ok(has_function_privilege('authenticated', 'public.fz_ensure_current_user()', 'execute')
           and not has_function_privilege('anon', 'public.fz_ensure_current_user()', 'execute')
           and not has_function_privilege('public', 'public.fz_ensure_current_user()', 'execute'),
   'fz_ensure_current_user is executable by authenticated only');
+
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'fz_ensure_current_user'
+              and p.prosecdef and p.proconfig @> array['search_path=""']),
+  1, 'fz_ensure_current_user is SECURITY DEFINER with search_path pinned to empty');
 
 select is((select array_agg(column_name::text order by column_name)
              from information_schema.column_privileges
@@ -57,87 +56,42 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
               and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""']),
   1, 'fz_shares_household_with is SECURITY DEFINER, STABLE, search_path pinned');
 
+select is((select count(*)::int from information_schema.table_privileges
+            where table_schema = 'public' and table_name = 'finanzapp_users'
+              and grantee in ('anon', 'authenticated', 'PUBLIC')),
+  0, 'no table-level grants on finanzapp_users for anon, authenticated or PUBLIC');
+
+select is((select count(*)::int from pg_policies
+            where schemaname = 'public' and tablename = 'finanzapp_users'),
+  2, 'finanzapp_users has exactly the two policies (select own/partner, update own)');
+
 -- ---------------------------------------------------------------------------------------------
--- Trigger behavior: a signup provisions exactly one finanzapp_users row.
+-- No provisioning on signup: creating an auth user (any app) creates no finanzapp_users row.
 -- ---------------------------------------------------------------------------------------------
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0000-0000000000a5', 'fz-prov-signup@example.test', '{"full_name":"Sofia Signup"}');
 select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a5'),
-  1, 'new signup creates exactly one finanzapp_users row');
-select is((select email from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a5'),
-  'fz-prov-signup@example.test', 'provisioned row carries the auth email');
-select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a5'),
-  'Sofia Signup', 'provisioned row carries full_name from raw_user_meta_data');
+  0, 'an auth signup creates no finanzapp_users row (no trigger)');
 
-insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000000a6', 'fz-prov-noname@example.test', '{}');
-select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a6'),
-  '', 'signup without full_name stores the empty string (Go scans full_name into a non-null string)');
-
--- An existing row (e.g. created earlier by the Go JIT middleware) is neither duplicated nor overwritten.
-insert into public.finanzapp_users (id, email, full_name) values
-  ('00000000-0000-0000-0000-0000000000a7', 'fz-prov-legacy@example.test', 'Legacy Name');
-insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000000a7', 'fz-prov-legacy@example.test', '{"full_name":"New Name"}');
-select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a7'),
-  1, 'existing row is not duplicated by the trigger');
-select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a7'),
-  'Legacy Name', 'existing row is not overwritten by the trigger');
-
--- Email collision with a different id (finanzapp_users.email is UNIQUE, id is not an FK to auth.users):
--- the signup must still succeed and the original row stays untouched.
-insert into public.finanzapp_users (id, email, full_name) values
-  ('00000000-0000-0000-0000-0000000000e1', 'fz-prov-collide@example.test', 'Original Owner');
-select lives_ok($$ insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000000e2', 'fz-prov-collide@example.test', '{"full_name":"Other Id"}') $$,
-  'signup with an email already used by another finanzapp_users id does not fail');
-select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000e2'),
-  0, 'colliding signup gets no row (ON CONFLICT DO NOTHING without target)');
-select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000e1'),
-  'Original Owner', 'the original owner of the email is untouched');
-
--- A user without an email (e.g. another app's phone/anonymous signup) never fails and gets no row.
 select lives_ok($$ insert into auth.users (id, raw_user_meta_data) values
   ('00000000-0000-0000-0000-0000000000a8', '{}') $$,
-  'signup without an email does not fail');
-select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a8'),
-  0, 'signup without an email creates no finanzapp_users row');
+  'signup without an email is untouched by FinanzApp');
 
 -- ---------------------------------------------------------------------------------------------
--- Backfill of auth users that predate the trigger. Idempotent.
--- ---------------------------------------------------------------------------------------------
--- Legacy users are simulated by dropping the row the trigger just created (auth.users is not ours to ALTER).
-insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000000b5', 'fz-prov-g1@example.test', '{"full_name":"Legacy G1"}'),
-  ('00000000-0000-0000-0000-0000000000b6', 'fz-prov-g2@example.test', '{}');
-delete from public.finanzapp_users
- where id in ('00000000-0000-0000-0000-0000000000b5', '00000000-0000-0000-0000-0000000000b6');
-
-select is((select count(*)::int from public.finanzapp_users
-            where id in ('00000000-0000-0000-0000-0000000000b5', '00000000-0000-0000-0000-0000000000b6')),
-  0, 'legacy auth users have no row before the backfill (no provisioning ran for them)');
-select is(public.fz_backfill_finanzapp_users(), 2,
-  'backfill inserts exactly the two missing users (email collision and email-less users are skipped)');
-select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000b5'),
-  'Legacy G1', 'backfilled row carries full_name from raw_user_meta_data');
-select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000b6'),
-  '', 'backfilled row without a name stores the empty string');
-select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a8'),
-  0, 'backfill skips users without an email');
-select is(public.fz_backfill_finanzapp_users(), 0, 'running the backfill again inserts nothing (idempotent)');
-select is((select count(*)::int from public.finanzapp_users
-            where id in ('00000000-0000-0000-0000-0000000000b5', '00000000-0000-0000-0000-0000000000b6')),
-  2, 'backfilled users are not duplicated by the second run');
-
--- ---------------------------------------------------------------------------------------------
--- fz_ensure_current_user: idempotent JIT fallback (Go middleware parity).
+-- fz_ensure_current_user: idempotent JIT provisioning on sign-in (Go middleware parity).
 -- ---------------------------------------------------------------------------------------------
 insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000000c5', 'fz-prov-ensure@example.test', '{"full_name":"Ensure Me"}');
-delete from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000c5';
+  ('00000000-0000-0000-0000-0000000000c5', 'fz-prov-ensure@example.test', '{"full_name":"Ensure Me"}'),
+  ('00000000-0000-0000-0000-0000000000a6', 'fz-prov-noname@example.test', '{}');
 
 select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000c5'),
   0, 'ensure user has no row before the call');
+
+-- Email already owned by another profile id (finanzapp_users.email is UNIQUE, id is not an FK to auth.users).
+insert into public.finanzapp_users (id, email, full_name) values
+  ('00000000-0000-0000-0000-0000000000e1', 'fz-prov-collide@example.test', 'Original Owner');
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('00000000-0000-0000-0000-0000000000e2', 'fz-prov-collide@example.test', '{"full_name":"Other Id"}');
 
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c5","role":"authenticated"}', true);
 set local role authenticated;
@@ -171,6 +125,18 @@ reset role;
 set local role anon;
 select throws_ok($$ select public.fz_ensure_current_user() $$, '42501', null, 'anon cannot execute fz_ensure_current_user');
 reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a6","role":"authenticated"}', true);
+set local role authenticated;
+select lives_ok($$ select public.fz_ensure_current_user() $$, 'ensure succeeds for a user without full_name');
+reset role;
+select is((select full_name from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000a6'),
+  '', 'ensure stores the empty string when full_name is absent (Go scans it into a non-null string)');
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a8","role":"authenticated"}', true);
+set local role authenticated;
+select throws_ok($$ select public.fz_ensure_current_user() $$, 'FZ404', null,
+  'ensure for an auth user without an email raises FZ404');
+reset role;
 
 -- ---------------------------------------------------------------------------------------------
 -- finanzapp_users policies: own row + partner row, column-limited update.
@@ -182,6 +148,10 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0000-0000000000d3', 'fz-prov-p@example.test', '{"full_name":"User P"}'),
   ('00000000-0000-0000-0000-0000000000d4', 'fz-prov-x@example.test', '{"full_name":"User X"}'),
   ('00000000-0000-0000-0000-0000000000d5', 'fz-prov-c@example.test', '{"full_name":"User C"}');
+-- No trigger: profiles for the access fixtures are created explicitly.
+insert into public.finanzapp_users (id, email, full_name)
+  select id, email, raw_user_meta_data ->> 'full_name' from auth.users
+   where id::text like '00000000-0000-0000-0000-0000000000d%';
 insert into public.finanzapp_households (user_a_id, user_b_id, status) values
   ('00000000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-0000000000d2', 'active'),
   ('00000000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-0000000000d3', 'pending'),
@@ -247,19 +217,6 @@ set local role anon;
 select throws_ok($$ select id from public.finanzapp_users $$, '42501', null, 'anon cannot select finanzapp_users');
 select throws_ok($$ update public.finanzapp_users set full_name = 'x' $$, '42501', null, 'anon cannot update finanzapp_users');
 reset role;
-
--- ---------------------------------------------------------------------------------------------
--- Failure path: the trigger must never raise, even when the insert itself fails.
--- A CHECK constraint that rejects one email simulates a broken finanzapp_users definition.
--- ---------------------------------------------------------------------------------------------
-alter table public.finanzapp_users
-  add constraint fz_prov_test_boom check (email <> 'fz-prov-boom@example.test');
-select lives_ok($$ insert into auth.users (id, email, raw_user_meta_data) values
-  ('00000000-0000-0000-0000-0000000000f1', 'fz-prov-boom@example.test', '{}') $$,
-  'trigger swallows an insert failure: another app signup can never be broken by it');
-select is((select count(*)::int from public.finanzapp_users where id = '00000000-0000-0000-0000-0000000000f1'),
-  0, 'the failed provisioning left no partial row');
-alter table public.finanzapp_users drop constraint fz_prov_test_boom;
 
 select * from finish();
 rollback;

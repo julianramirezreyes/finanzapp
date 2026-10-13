@@ -51,7 +51,15 @@ class LiveHarness {
 
   /// Signs up a throwaway user (local stack has email confirmation disabled)
   /// and returns it with a signed-in client.
-  static Future<LiveUser> signUp({String? fullName}) async {
+  ///
+  /// There is no signup trigger: the profile row only exists after
+  /// `fz_ensure_current_user()`, which the app calls on sign-in. With
+  /// [provision] true (default) the harness does the same; pass false to
+  /// observe the raw post-signup state.
+  static Future<LiveUser> signUp({
+    String? fullName,
+    bool provision = true,
+  }) async {
     final suffix = _randomHex(6); // lowercase: auth normalizes emails
     final email = 'fz-live-$suffix@example.com';
     final name = fullName ?? 'Live $suffix';
@@ -67,6 +75,9 @@ class LiveHarness {
         'Sign-up returned no session: is email confirmation disabled on the '
         'local stack (supabase/config.toml)?',
       );
+    }
+    if (provision) {
+      await client.rpc<void>('fz_ensure_current_user');
     }
     return LiveUser(client: client, id: user.id, email: email, fullName: name);
   }

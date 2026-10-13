@@ -127,19 +127,16 @@ where p.proname ilike '%new_user%' or p.proname ilike '%handle_user%';
 
 Result: 0 rows.
 
-Conclusion: no production `handle_new_user` exists, so the planned `fz_handle_new_user` trigger on
-`auth.users` (C1.a) has no collision and nothing to reconcile, drop or replace. Today users are provisioned
-just-in-time by the Go middleware (`INSERT INTO finanzapp_users ... ON CONFLICT DO NOTHING`).
+Conclusion: no production `handle_new_user` exists. (Superseded: C1.a no longer creates any trigger on
+`auth.users`; see the C1.a section.) Today users are provisioned just-in-time by the Go middleware
+(`INSERT INTO finanzapp_users ... ON CONFLICT DO NOTHING`).
 
-Decisions and notes for C1.a:
+Notes for C1.a (superseded by the JIT-only decision, see the C1.a section):
 
-- Keep the planned names `fz_handle_new_user` and trigger `fz_on_auth_user_created`.
-- `finanzapp_users.id` is not a foreign key to `auth.users`, so the trigger must use `ON CONFLICT DO NOTHING`
-  without a conflict target (per design), to stay safe against the Go middleware racing the trigger.
-- Caveat: the BDJR project is shared with other apps. If a trigger on `auth.users` appears later, re-run
-  query 1 right before applying C1.a (C1.c) and reconcile then.
-- The optional third check from the task text (auth users without a `finanzapp_users` row) and the
-  prod-vs-local schema diff were not run here; the backfill in C1.a covers the former and S.2 the latter.
+- `finanzapp_users.id` is not a foreign key to `auth.users`, so inserts use `ON CONFLICT DO NOTHING` without a
+  conflict target, to stay safe against the Go middleware racing `fz_ensure_current_user()`.
+- The BDJR project is shared with other apps. The C1.a migration adds nothing on `auth.users`; the trigger
+  list is still checked read-only before the apply for information.
 
 ## Cutover gate checklist (T6.3, spec SDA-5 / RLS-7 / SDA-2)
 
@@ -203,69 +200,59 @@ select has_function_privilege('authenticated', 'public.fz_owns_account(uuid)', '
 
 Moves user provisioning from the Go JIT middleware to the database (spec RPC-12, AUTH-1, AUTH-4).
 
+Decision (JIT only on sign-in): the production database BDJR is shared with other apps (ramirx_*, mercapp_*, planning_web_*), and FinanzApp must not provision or copy data of users who never used it. The migration therefore has NO trigger on `auth.users` (other apps' signups are not affected at all) and NO bulk backfill. This is parity with the Go middleware, which created the row on the first authenticated request. Users who already used FinanzApp through Go already have a row; users who never used it get one on their first sign-in via `fz_ensure_current_user()`. An earlier local draft with a signup trigger and a backfill was dropped before any production apply.
+
 | Object | Purpose |
 |---|---|
-| `fz_handle_new_user()` + trigger `fz_on_auth_user_created` (AFTER INSERT ON auth.users) | Provision a `finanzapp_users` row on signup. `ON CONFLICT DO NOTHING` without target; never raises (inner exception block downgrades any failure to a WARNING); skips users without an email. |
-| `fz_backfill_finanzapp_users()` | Idempotent backfill of auth users without a row (executed once by the migration; EXECUTE for nobody but the owner). |
-| `fz_ensure_current_user()` | Idempotent JIT fallback called by the app once per sign-in (FZ401 no session, FZ404 no auth user, FZ409 email owned by another profile id). |
+| `fz_ensure_current_user()` | Idempotent JIT provisioning called by the app once per sign-in (FZ401 no session, FZ404 no auth user or no email, FZ409 email owned by another profile id). `full_name` stored as `''`, never NULL. |
 | `fz_shares_household_with(uuid)` | SECURITY DEFINER helper for the partner read policy (pending or active household). |
 | Policies `fz_users_select_own_or_partner`, `fz_users_update_own` | Own row (+ partner row) readable; only own row updatable. |
 | Column grants for `authenticated` | SELECT `(id, email, full_name, created_at)` and UPDATE `(full_name)`; no INSERT/DELETE. Column level on purpose: prod may hold extra columns (a legacy `password_hash` is suspected) that must stay unreadable, and the table-level guards in `00_lockdown`/`01_new_table_guard` keep passing. |
 
-Design notes and tradeoffs:
+Design notes:
 
-- Shared database. The trigger fires for EVERY signup in `auth.users`, including users of ramirx_*, mercapp_* and planning_web_*. It provisions every user that has an email: a profile row is two inert text columns under RLS, it matches Go (which provisioned any valid JWT holder), and the cutover check "auth users without a row = 0" stays meaningful. The stricter alternative (only signups carrying a FinanzApp marker in `raw_user_meta_data`) was not chosen because pre-marker and non-app users would depend on the ensure fallback alone. The trigger cannot break another app's signup: failures are swallowed (tested with a failing CHECK constraint).
 - `full_name` is stored as `''`, not NULL: the Go API scans it into a non-null `string` and answers 500 on NULL while it still serves traffic.
-- Email collisions (`finanzapp_users.email` is UNIQUE, `id` is not an FK to `auth.users`): the signup succeeds, no row is created for the new id, and `fz_ensure_current_user()` reports FZ409. Review such cases by hand (query below).
-- Down file: `supabase/rollback/20250101000030_fz_user_provisioning.down.sql` (drops trigger, policies, grants, functions; keeps provisioned rows). Verified locally: re-apply x2, down, down x2, re-apply.
+- Email collisions (`finanzapp_users.email` is UNIQUE, `id` is not an FK to `auth.users`): no row is created for the new id and `fz_ensure_current_user()` reports FZ409. Review such cases by hand (pre-check c below).
+- The cutover check "auth users without a row = 0" no longer applies: auth users of other apps legitimately have no `finanzapp_users` row.
+- Down file: `supabase/rollback/20250101000030_fz_user_provisioning.down.sql` (drops policies, grants, functions; keeps provisioned rows; the trigger/backfill drops are IF EXISTS leftovers for local databases that applied the earlier draft). Verified locally: re-apply, down, down x2, re-apply.
 - pgTAP `03_authz_helpers` assertion 2 was generalized (SECURITY DEFINER `fz_*` must pin `search_path`; STABLE is required only for the four helpers) because this migration adds volatile functions.
+- pgTAP `04_user_provisioning` asserts the absence of the trigger and the backfill, that creating an auth user creates no row, and the ensure/policy/grant behavior.
 
 ### Production apply (C1.c) - user runs, NOT applied by the agent
 
 1. Backup first (same procedure as T0.7, new folder for the date). The BDJR project is shared: do not touch other objects.
-2. Re-check for foreign triggers on `auth.users` right before applying (T0.6 caveat):
+2. Pre-checks (all read-only):
 
 ```sql
+-- (a) informational: existing triggers on auth.users (the migration adds none)
 select t.tgname, pg_get_triggerdef(t.oid)
 from pg_trigger t
 where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal;
--- expect 0 rows, or only triggers you recognize; fz_on_auth_user_created must not exist yet
-select proname from pg_proc where proname ilike '%new_user%' or proname ilike '%handle_user%';
-```
 
-3. Pre-check (read-only): how many users will be backfilled and which collide on email.
+-- (b) informational: auth users vs FinanzApp profiles (a gap is expected: other apps' users)
+select (select count(*) from auth.users) as auth_users,
+       (select count(*) from public.finanzapp_users) as finanzapp_users;
 
-```sql
-select count(*) filter (where f.id is null and nullif(btrim(coalesce(u.email, '')), '') is not null) as to_backfill,
-       count(*) filter (where nullif(btrim(coalesce(u.email, '')), '') is null) as without_email,
-       count(*) as total_auth_users
-from auth.users u left join public.finanzapp_users f on f.id = u.id;
-
+-- (c) email collisions: expect 0 rows (each would get FZ409 on sign-in)
 select u.id, u.email, f.id as existing_profile_id
-from auth.users u join public.finanzapp_users f on f.email = u.email and f.id <> u.id;  -- expect 0 rows
+from auth.users u join public.finanzapp_users f on f.email = u.email and f.id <> u.id;
 ```
 
-4. Apply the full contents of `supabase/migrations/20250101000030_fz_user_provisioning.sql` (SQL Editor, or Supabase MCP `execute_sql` with explicit authorization; if a write times out, verify state read-only and check `pg_stat_activity` for lock waiters before retrying). It is idempotent.
-5. Verify:
+3. Apply the full contents of `supabase/migrations/20250101000030_fz_user_provisioning.sql` (SQL Editor, or Supabase MCP `execute_sql` with explicit authorization; if a write times out, verify state read-only and check `pg_stat_activity` for lock waiters before retrying). It is idempotent and touches only `fz_*` functions, two policies and column grants on `finanzapp_users`.
+4. Verify:
 
 ```sql
--- no auth user (with an email) left without a profile row: expect 0 (minus any collision found in step 3)
-select count(*) from auth.users u left join public.finanzapp_users f on f.id = u.id
-where f.id is null and nullif(btrim(coalesce(u.email, '')), '') is not null;
-
--- trigger listed, enabled ('O'), AFTER INSERT row trigger
-select tgname, tgenabled, tgtype, tgrelid::regclass from pg_trigger
-where tgrelid = 'auth.users'::regclass and not tgisinternal;
-
 -- functions: security definer, search_path pinned, execute only where intended
 select proname, prosecdef, proconfig,
        has_function_privilege('anon', oid, 'execute') as anon_exec,
        has_function_privilege('authenticated', oid, 'execute') as auth_exec
 from pg_proc
 where pronamespace = 'public'::regnamespace
-  and proname in ('fz_handle_new_user', 'fz_backfill_finanzapp_users', 'fz_ensure_current_user', 'fz_shares_household_with');
--- expect prosecdef = t, proconfig contains search_path="", anon_exec = f everywhere,
--- auth_exec = t only for fz_ensure_current_user and fz_shares_household_with
+  and proname in ('fz_ensure_current_user', 'fz_shares_household_with');
+-- expect 2 rows: prosecdef = t, proconfig contains search_path="", anon_exec = f, auth_exec = t
+
+-- no new trigger on auth.users: same list as pre-check (a), no fz_* entry
+select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal;
 
 select policyname, cmd, roles from pg_policies where tablename = 'finanzapp_users';           -- 2 rows
 select grantee, privilege_type, column_name from information_schema.column_privileges
@@ -275,11 +262,11 @@ select count(*) from information_schema.role_table_grants
 where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');                 -- expect 0
 ```
 
-6. Go keeps working: it uses the postgres pooler role (bypasses RLS) and the new rows have `full_name = ''`, never NULL. Smoke: log in with the existing app build (Go path) and confirm `/users/me` still loads.
+5. Go keeps working: it uses the postgres pooler role (bypasses RLS) and rows created by ensure have `full_name = ''`, never NULL. Smoke: log in with the existing app build (Go path) and confirm `/users/me` still loads.
 
 ## Live suite (test_live/, created in C1.b)
 
-`test_live/` holds integration tests that run the Supabase repositories against the REAL local stack (PostgREST + GoTrue + RLS + triggers + RPCs). It is not under `test/`, so plain `flutter test` never runs it.
+`test_live/` holds integration tests that run the Supabase repositories against the REAL local stack (PostgREST + GoTrue + RLS + RPCs). It is not under `test/`, so plain `flutter test` never runs it.
 
 Setup (local stack only; never use hosted credentials):
 
