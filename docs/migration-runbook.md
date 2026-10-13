@@ -630,14 +630,14 @@ All callable functions are SECURITY DEFINER with `search_path = ''`, caller iden
 - Go parity kept: personal `display_order` = MAX over ALL own personal rows (archived included) + 1; household = MAX over non-archived + 1; `months <= 0` becomes 1; quota = amount when recurrent else `round(amount / months, 2)`; an unparseable `target_date` (anything but `YYYY-MM-DD`) is ignored; update writes every field from the payload (an absent `target_amount`/`target_date`/`icon`/`color` clears it; `type` and `period` are required); archived budgets can still be edited and deleted by id.
 - **Known quirk (existing trigger, same through Go):** deleting a budget that still has a linked transaction in a settled or locked period fails with `FZ423`, because `check_period_locked` rejects ANY update of such a transaction (Go surfaced a 500). Nothing is deleted or unlinked in that case.
 
-### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before the C4.c prod apply
+### Intentional deltas vs the Go API - 1 to 4 ACCEPTED by the user on 2026-10-13, 5 kept as before (user decision 2026-10-13)
 
-1. **Update and delete need ownership (personal) or ACTIVE household membership.** Go's `UpdateBudget`/`DeleteBudget` accepted a household in ANY status (pending, closed) and also the budget's creator regardless of membership (`user_id = caller`), so a removed member could still edit or delete the household's budgets. Visible effect: the creator of a household budget who is no longer an active member can no longer change it.
-2. **Delete of a missing, foreign or unauthorized budget raises `FZ404`.** Go answered 200 and, worse, unlinked the transactions and recurring payments of a budget the caller did not own BEFORE checking ownership (a data-integrity gap this closes).
-3. **Listing a household's budgets (`fz_list_budgets`) and reading or writing its config (`fz_get_budget_config`, `fz_upsert_budget_config`) require ACTIVE membership.** Go had no check on config reads/writes and none on `GET /budgets?household_id=`. Household config rows never keep a `user_id` (Go kept whatever the client sent).
-4. Smaller: reorder checks household membership before inspecting the batch (Go answered 400 for an empty batch even to an outsider) and rejects an item without `order` (Go decoded it as 0); a missing/invalid `period` or `type` and amounts beyond `numeric(15,2)` are `FZ400` (Go: 400 through CHECK / 500); a user_id of another user in a config payload is `FZ403` (Go parity), the caller's own is accepted.
+1. **ACCEPTED.** **Update and delete need ownership (personal) or ACTIVE household membership.** Go's `UpdateBudget`/`DeleteBudget` accepted a household in ANY status (pending, closed) and also the budget's creator regardless of membership (`user_id = caller`), so a removed member could still edit or delete the household's budgets. Visible effect: the creator of a household budget who is no longer an active member can no longer change it.
+2. **ACCEPTED.** **Delete of a missing, foreign or unauthorized budget raises `FZ404`.** Go answered 200 and, worse, unlinked the transactions and recurring payments of a budget the caller did not own BEFORE checking ownership (a data-integrity gap this closes).
+3. **ACCEPTED.** **Listing a household's budgets (`fz_list_budgets`) and reading or writing its config (`fz_get_budget_config`, `fz_upsert_budget_config`) require ACTIVE membership.** Go had no check on config reads/writes and none on `GET /budgets?household_id=`. Household config rows never keep a `user_id` (Go kept whatever the client sent).
+4. **ACCEPTED.** Smaller: reorder checks household membership before inspecting the batch (Go answered 400 for an empty batch even to an outsider) and rejects an item without `order` (Go decoded it as 0); a missing/invalid `period` or `type` and amounts beyond `numeric(15,2)` are `FZ400` (Go: 400 through CHECK / 500); a user_id of another user in a config payload is `FZ403` (Go parity), the caller's own is accepted.
 
-Optional product hardening, NOT implemented (decide whether you want it): reject negative individual percentages, and reject or clamp `custom_split_a/b` outside 0..1 at save time. Go does neither.
+5. **Kept as before (user decision 2026-10-13, exact Go parity):** negative individual percentages and `custom_split_a/b` outside 0..1 are still accepted at save time; only the `pct_expense + pct_savings + pct_investment == 100` rule rejects. No hardening was added and no SQL changed. The live suite pins this behavior (`kept as before` test).
 
 ### Hints for C4.b (Dart Supabase repositories)
 
@@ -645,6 +645,17 @@ Optional product hardening, NOT implemented (decide whether you want it): reject
 - `reorderBudgets(budgets, {householdId})` = `rpc('fz_reorder_budgets', params: {'p_household_id': householdId, 'p_items': [{id, order: index, expected_order: displayOrder}, ...]})`. Both parameters are required (pass `null` for personal). `FZ409` -> `ConflictFailure` through `mapPostgrestError`; `FZ400` validation; `FZ403` forbidden.
 - `getConfig(type, {householdId})` = `rpc('fz_get_budget_config', params: {'p_type': type, 'p_household_id': householdId})`; a `null` result is the empty `BudgetConfig(id: '', ...)`. `upsertConfig(c)` = `rpc('fz_upsert_budget_config', params: {'p': c.toJson()})` (its `id`, and for household rows its `user_id`, are ignored; `updated_at` is set by the server).
 - Direct table reads are possible (policy + column grants) but `current_amount` is not readable that way; use the RPC.
+
+### C4.b Flutter budgets cutover (FZ_DS_BUDGETS) - default still `http`
+
+- `SupabaseBudgetRepository` and `SupabaseBudgetConfigRepository` (`lib/features/budgets/data/`) are selected with `--dart-define=FZ_DS_BUDGETS=supabase` (one flag for both, like the Http pair). They satisfy the same interfaces, so presentation is unchanged. Every call goes through `supabaseCall` (session retry + `mapPostgrestError`).
+- Reads use `fz_list_budgets` (computed `current_amount`, not readable from the table) and `fz_get_budget_config`; writes use `fz_create_budget`, `fz_update_budget`, `fz_delete_budget`, `fz_reorder_budgets` and `fz_upsert_budget_config`. `fz_reorder_budgets` always sends BOTH `p_household_id` (JSON `null` for personal) and `p_items` (`id`, `order`, `expected_order`).
+- Stale reorder: `FZ409` -> `ConflictFailure`, so `executeBudgetReorder` (catch `DataFailure`, conflict = `is ConflictFailure`) keeps its single refresh-and-retry recovery; the live suite exercises that flow end to end against the real RPC. Other failures (`FZ400` partial/duplicate batch, `FZ403` foreign budget) are never conflicts.
+- `getConfig` maps SQL `NULL` (no config yet) to the empty config (blank id), like the Go 404; the Http path is unchanged.
+- Differences visible through the repositories (accepted deltas): update/delete of a missing or foreign budget is `NotFoundFailure` (`FZ404`), household reads/writes by a non-active member are `ForbiddenFailure` (`FZ403`), the percentage rule is `ValidationFailure` (`FZ400`, Go answered 500).
+- Tests: transport twins `test/features/budgets/supabase_budget_repository_test.dart`, `supabase_budget_config_repository_test.dart`, `supabase_budget_create_payload_test.dart` (Supabase twins of `budget_create_payload`, `budget_reorder`, `household_budget_reorder`); shared contracts `test/contract/budget_contract.dart` and `budget_config_contract.dart` run by the Http and Supabase drivers (stale reorder included); live suite `test_live/budget_live_test.dart` (18 tests: CRUD, two-user isolation, computed `current_amount` and unlink on delete, reorder success/stale/partial/foreign, member vs outsider vs pending household, config upsert with the sum rule, kept-as-before pct behavior).
+- Live run note: the pgTAP file `12_budget_configs.test.sql` counts ALL config rows as the database owner (assertion 65), so it only passes on a freshly reset database. Run `supabase db reset` before `supabase test db` if the live suite ran first.
+- Not flipped: the default changes in C4.e, after the production apply (C4.c) and the Android smoke test (C4.d).
 
 ### Verified locally
 
@@ -656,7 +667,7 @@ Down files: `supabase/rollback/20250101000036_fz_budgets.down.sql`, `...037_fz_r
 
 Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000036_fz_budgets.sql`, `20250101000037_fz_reorder_budgets.sql`, `20250101000038_fz_budget_configs.sql`. Prerequisites already in production: 029 (`fz_is_active_member`), 033 to 035 (`fz_budget_history` keeps working; 036 does not touch it).
 
-0. The intentional deltas above must be ACCEPTED by the user first.
+0. The intentional deltas above are ACCEPTED (1 to 4) / kept as before (5) as of 2026-10-13; nothing else blocks the apply.
 1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). The migrations touch only grants/policies on `finanzapp_budgets` and `finanzapp_budget_configs` and add new `fz_*` functions; no data changes.
 2. Pre-checks (all read-only):
 
