@@ -1,6 +1,8 @@
 import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/network/dio_client.dart';
+import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/household/data/http_household_snapshot_repository.dart';
+import 'package:finanzapp_v2/features/household/data/supabase_household_snapshot_repository.dart';
 import 'package:finanzapp_v2/features/household/domain/household_snapshot_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,8 +14,8 @@ final householdSnapshotRepositoryProvider =
         DataSource.http => HttpHouseholdSnapshotRepository(
           ref.watch(dioProvider),
         ),
-        DataSource.supabase => throw UnimplementedError(
-          'SupabaseHouseholdSnapshotRepository is not implemented yet (C9)',
+        DataSource.supabase => SupabaseHouseholdSnapshotRepository(
+          ref.watch(supabaseClientProvider),
         ),
       };
     });

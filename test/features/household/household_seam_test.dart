@@ -6,12 +6,17 @@ import 'package:finanzapp_v2/features/household/data/household_repository.dart';
 import 'package:finanzapp_v2/features/household/data/household_snapshot_repository.dart';
 import 'package:finanzapp_v2/features/household/data/http_household_repository.dart';
 import 'package:finanzapp_v2/features/household/data/http_household_snapshot_repository.dart';
+import 'package:finanzapp_v2/features/household/data/supabase_household_repository.dart';
+import 'package:finanzapp_v2/features/household/data/supabase_household_snapshot_repository.dart';
+import 'package:finanzapp_v2/features/periods/data/supabase_period_repository.dart';
+import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/periods/data/http_period_repository.dart';
 import 'package:finanzapp_v2/features/periods/data/period_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fake_dio_adapter.dart';
+import '../../support/fake_supabase_http.dart';
 import '../../support/fakes/fake_household_repository.dart';
 import '../../support/fakes/fake_household_snapshot_repository.dart';
 import '../../support/fakes/fake_period_repository.dart';
@@ -50,16 +55,31 @@ void main() {
     expect(period, isA<HttpPeriodRepository>());
   });
 
-  test('supabase flag: the snapshot is not implemented yet (guarded)', () {
-    final container = _container(
-      flags: DataSourceFlags.resolve(
-        all: '',
-        byKey: {RepoKey.household: 'supabase'},
-      ),
+  test('one supabase flag selects all three Supabase implementations', () {
+    final container = ProviderContainer(
+      overrides: [
+        supabaseClientProvider.overrideWithValue(FakeSupabaseHttp().client),
+        dataSourceFlagsProvider.overrideWithValue(
+          DataSourceFlags.resolve(
+            all: '',
+            byKey: {RepoKey.household: 'supabase'},
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    expect(
+      container.read(householdRepositoryProvider),
+      isA<SupabaseHouseholdRepository>(),
     );
     expect(
-      () => container.read(householdSnapshotRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
+      container.read(householdSnapshotRepositoryProvider),
+      isA<SupabaseHouseholdSnapshotRepository>(),
+    );
+    expect(
+      container.read(periodRepositoryProvider),
+      isA<SupabasePeriodRepository>(),
     );
   });
 
