@@ -11,6 +11,10 @@ import '../domain/splash_state.dart';
 /// The preload is only a head start: the home screen loads its own data.
 const Duration kPreloadTimeout = Duration(seconds: 8);
 
+/// How long a successful preload stays cached after the splash so the home
+/// screen reuses it instead of loading everything a second time.
+const Duration kPreloadKeepAlive = Duration(seconds: 10);
+
 /// Whether there is a signed-in Supabase session (overridable in tests).
 final splashHasSessionProvider = Provider<bool>(
   (ref) => ref.read(supabaseClientProvider).auth.currentSession != null,
@@ -34,10 +38,15 @@ class SplashHealthNotifier extends Notifier<SplashState> {
 
   Future<void> _bootstrap() async {
     if (ref.read(splashHasSessionProvider)) {
+      // The dashboard provider is auto-dispose: hold a listener so the preload
+      // survives until the home screen subscribes to it.
+      final hold = ref.listen(dashboardProvider, (_, _) {});
       try {
         await ref.read(dashboardProvider.future).timeout(kPreloadTimeout);
+        Timer(kPreloadKeepAlive, hold.close);
       } catch (e) {
         debugPrint('[Splash] Dashboard preload skipped: $e');
+        hold.close();
       }
     }
     state = SplashState.ready;

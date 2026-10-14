@@ -116,4 +116,66 @@ void main() {
       expect(container.read(splashHealthProvider), SplashState.ready);
     });
   });
+
+  test('a successful preload stays cached for the home, then is released', () {
+    fakeAsync((async) {
+      var builds = 0;
+      final container = ProviderContainer(
+        overrides: [
+          dioProvider.overrideWith(_ForbiddenDioNotifier.new),
+          splashHasSessionProvider.overrideWithValue(true),
+          dashboardProvider.overrideWith((ref) async {
+            builds++;
+            return _data();
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(splashHealthProvider, (_, _) {});
+
+      container.read(splashHealthProvider.notifier).startPolling();
+      async.flushMicrotasks();
+      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(builds, 1);
+
+      // The home reads the same provider right after the splash: no reload.
+      container.read(dashboardProvider.future);
+      async.flushMicrotasks();
+      expect(builds, 1);
+
+      async.elapse(kPreloadKeepAlive + const Duration(seconds: 1));
+      async.flushMicrotasks();
+      container.read(dashboardProvider.future);
+      async.flushMicrotasks();
+      expect(builds, 2);
+    });
+  });
+
+  test('a failed preload is not cached: the home retries', () {
+    fakeAsync((async) {
+      var builds = 0;
+      final container = ProviderContainer(
+        overrides: [
+          dioProvider.overrideWith(_ForbiddenDioNotifier.new),
+          splashHasSessionProvider.overrideWithValue(true),
+          dashboardProvider.overrideWith((ref) async {
+            builds++;
+            throw Exception('network down');
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(splashHealthProvider, (_, _) {});
+
+      container.read(splashHealthProvider.notifier).startPolling();
+      async.flushMicrotasks();
+      expect(container.read(splashHealthProvider), SplashState.ready);
+
+      // The home screen mounts after the splash exit animation.
+      async.elapse(const Duration(milliseconds: 500));
+      container.read(dashboardProvider.future).ignore();
+      async.flushMicrotasks();
+      expect(builds, 2);
+    });
+  });
 }
