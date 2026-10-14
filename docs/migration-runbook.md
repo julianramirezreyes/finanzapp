@@ -1347,7 +1347,7 @@ Both return the same JSON key names and number shapes the Dart `PersonalHistoryS
 - Yearly summary: income -> `total_income` and `personal_income` / `household_income` by context (no flag looked at); expense under the same two flags -> `total_expense` and `personal_expense` / `household_expense`; transfers ignored; `balance = income - expense`.
 - `is_internal_transfer` is NOT a filter anywhere in Go and is not one here.
 
-### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C8.c
+### Intentional deltas vs the Go API - ACCEPTED by the user 2026-10-13 (all seven)
 
 1. **Defaults in Bogota time**: `month` / `year` omitted (NULL) default to the current month / year in America/Bogota. Go used the server clock (UTC on Render): the two differ only during the last five hours of a Bogota month / year (e.g. May 31 20:00-23:59 Bogota is already June in UTC). The Dart screen always sends month and year today, so this only matters for a call with no arguments.
 2. **Validation**: month must be 1..12 and year 1900..2200 (`FZ400`, Spanish message). Go accepted any integer and answered 200 with an empty result, and ignored an unparsable value (fell back to the current month / year). A non-numeric value cannot be expressed through the typed RPC.
@@ -1357,13 +1357,17 @@ Both return the same JSON key names and number shapes the Dart `PersonalHistoryS
 6. **One statement-consistent snapshot** instead of "fetch rows, then loop in Go".
 7. **Authorization**: identity only from `auth.uid()`, no user parameter (a spoofed `p_user_id` is an undefined-function error, pgTAP-proven). Go also derived the user from the JWT, so there is no change for honest clients. The two RPCs read only accounts owned by the caller; no new table access is granted to the client.
 
-Product question (no decision needed unless you want it different): history keeps counting the caller's OWN household-context rows after the household is closed or the member is removed (Go parity). Restricting them to ACTIVE households would silently shrink past totals, so it was NOT done. Say so if you want it.
+Household decision (user decision 2026-10-13): **kept as before**. History keeps counting the caller's OWN household-context rows after the household is closed or the member is removed (Go parity; pgTAP and the live suite pin it). Restricting them to ACTIVE households would silently shrink past totals, so it was NOT done.
 
 ### Verified locally
 
 `supabase db reset` OK; `supabase test db`: 20 files, 1414 tests pass (baseline before C8.a: 19 files, 1329). New file: `19_history.test.sql` (85). RED observed first: every catalog assertion failing against missing objects and `function public.fz_personal_history(integer, integer) does not exist`. Mutation checks on the GREEN suite (exclude_from_balance filter dropped; Bogota replaced with UTC) failed the expected assertions. Migration: apply, re-apply, down, down again, re-apply; suite green afterwards. Down file: `supabase/rollback/20250101000045_fz_history.down.sql` (drops the two functions; no data, table, policy or grant is involved).
 
-### Hints for C8.b (Dart `SupabaseHistoryRepository`, interface `HistoryRepository`)
+### C8.b (Dart `SupabaseHistoryRepository`, interface `HistoryRepository`) - DONE locally, `FZ_DS_HISTORY` default still http
+
+Implementation `lib/features/history/data/supabase_history_repository.dart`, wired in `historyRepositoryProvider` for `FZ_DS_HISTORY=supabase`; transport tests `test/features/history/`, shared contract `test/contract/history_contract*.dart` (Http + Supabase drivers; the out-of-range period case is skipped on Http with the accepted-delta reason), live suite `test_live/history_live_test.dart` (10 tests, local stack through migration 045). There were no Http history transport tests to twin. Live-run note: `supabase test db` must run on a fresh `supabase db reset`; leftover live-suite rows make `12_budget_configs` test 65 fail (data pollution, not a SQL defect).
+
+Original hints:
 
 - `getPersonalHistory({month, year})` -> `rpc('fz_personal_history', params: {'p_month': month, 'p_year': year})` (omit nulls); `getYearlySummary({year})` -> `rpc('fz_yearly_summary', params: {'p_year': year})`. Both go through `supabaseCall`. Feed the result map to the existing `PersonalHistorySummary.fromJson` / `YearlySummary.fromJson` unchanged.
 - Failures: `FZ400` Validation, `FZ401` Unauthenticated (via `mapPostgrestError`). The Http impl wraps everything in a plain `Exception('Failed to fetch ...')`; the screen only shows the message.
@@ -1372,7 +1376,7 @@ Product question (no decision needed unless you want it different): history keep
 
 File (one, idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000045_fz_history.sql`. Prerequisites already in production: 033 (`fz_transaction_to_json`), 027 (RLS, no table grants). Two functions are created; no table lock beyond a catalog lock on `pg_proc`.
 
-0. The intentional deltas above (1 to 7) must be ACCEPTED first. C8.c may proceed only after explicit authorization.
+0. The intentional deltas above (1 to 7) are ACCEPTED (2026-10-13) and the household question is decided (kept as before). C8.c itself still needs the user's explicit go-ahead.
 1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). 045 adds two functions and changes no data.
 2. Pre-checks (all read-only):
 
