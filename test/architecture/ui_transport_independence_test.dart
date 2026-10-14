@@ -20,8 +20,6 @@ const _allowlist = <String, String>{
   // Go-backend connectivity UI; deleted with the Go API (X1.2 / X1.3).
   'lib/features/settings/presentation/widgets/backend_config_card.dart':
       'removed in X1.2',
-  'lib/features/splash/presentation/splash_health_notifier.dart':
-      'replaced by SplashBootstrapNotifier in X1.3',
 };
 
 bool _isUiFile(String path) =>
