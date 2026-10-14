@@ -50,25 +50,18 @@ void main() {
     expect(period, isA<HttpPeriodRepository>());
   });
 
-  test(
-    'supabase flag: snapshot and period are not implemented yet (guarded)',
-    () {
-      final container = _container(
-        flags: DataSourceFlags.resolve(
-          all: '',
-          byKey: {RepoKey.household: 'supabase'},
-        ),
-      );
-      expect(
-        () => container.read(householdSnapshotRepositoryProvider),
-        throwsA(isA<UnimplementedError>()),
-      );
-      expect(
-        () => container.read(periodRepositoryProvider),
-        throwsA(isA<UnimplementedError>()),
-      );
-    },
-  );
+  test('supabase flag: the snapshot is not implemented yet (guarded)', () {
+    final container = _container(
+      flags: DataSourceFlags.resolve(
+        all: '',
+        byKey: {RepoKey.household: 'supabase'},
+      ),
+    );
+    expect(
+      () => container.read(householdSnapshotRepositoryProvider),
+      throwsA(isA<UnimplementedError>()),
+    );
+  });
 
   test('fakes implement the interfaces without a transport', () async {
     final HouseholdRepository household = FakeHouseholdRepository();
