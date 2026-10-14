@@ -1521,7 +1521,7 @@ Down files: `supabase/rollback/20250101000047_fz_households.down.sql` then `..._
 - What happens to data on remove/close: NOTHING is deleted or modified (periods, snapshots, settlements, budgets, transactions, items stay). Access simply disappears because every household-data policy requires ACTIVE membership (`fz_is_active_member`): a removed member and both members of a closed household see no household budgets/transactions (pgTAP-proven against the existing budget and transaction policies). Each user's own transactions stay visible to them through account ownership, and a user's history keeps counting their own household-context rows (C8 decision).
 - Email lookup oracle: as in Go, a user with a session can learn whether an email has a FinanzApp profile (FZ404 vs success on request, and on invite for the household admin). No difference introduced; no additional information is revealed (the invitee's membership in another household is NOT checked at request time, it only surfaces at accept as the generic FZ409).
 
-### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C9.c
+### Intentional deltas vs the Go API - all eight ACCEPTED by the user on 2026-10-13 (C9.c may proceed once the other slices are in)
 
 1. **Accept: invitee only.** Go let either party accept, including the requester accepting their own request. Now `FZ403` for the requester. NOTE for C9.b/UI: `household_screen.dart` shows the "Aceptar Invitacion" button to BOTH parties of a pending household; the requester will now get a Spanish error (the UI should hide the button for the requester, a small C9.b change).
 2. **Request while already active.** Go created the pending row and failed later at accept. Now `FZ409 "Ya perteneces a un hogar activo"` at request time for a requester who is active in a household. The invitee's state is deliberately NOT checked at request (would leak another user's membership).
@@ -1532,7 +1532,7 @@ Down files: `supabase/rollback/20250101000047_fz_households.down.sql` then `..._
 7. **Policy visibility.** The client can now read `finanzapp_households` directly (the six columns, rows where it is owner or invitee in any status, including closed ones). Go exposed no such path; no secret column exists. Writes stay RPC-only.
 8. **Concurrency.** Mutating RPCs lock the household row (`FOR UPDATE`); real two-session check: a second concurrent accept blocks until the first commits and then fails with "El hogar no esta pendiente". Go did read-then-write without a lock.
 
-### PRODUCT DECISIONS for the user (implemented default = Go parity; change only if you decide otherwise)
+### PRODUCT DECISIONS A, B and C - KEPT as Go parity by the user on 2026-10-13
 
 - **A. Invite into an ACTIVE household adds the person WITHOUT consent** (Go parity). The schema has one status per household, so a "pending member" of an active household cannot be represented; the invitee becomes an active member the moment the admin submits the email (the UI says "Invitacion enviada"). The only consent-based path is request -> accept (pending household). A consent-based alternative needs a schema change (e.g. a pending-invite table) and is out of scope for this migration slice. Decide: keep Go parity, or schedule the alternative.
 - **B. A pending household cannot be cancelled by the requester**, only emptied (A "removes" B, which leaves an orphan pending row with an empty slot that can be re-invited). Go parity; no new cancel action was added. The orphan is harmless (grants nothing). Decide if a cancel (close of a pending household) is wanted.
@@ -1546,7 +1546,7 @@ Down files: `supabase/rollback/20250101000047_fz_households.down.sql` then `..._
 
 Files, in this order, both idempotent with `lock_timeout = 5s`: (1) `supabase/migrations/20250101000046_fz_household_legacy_search_path.sql`, (2) `supabase/migrations/20250101000047_fz_households.sql`. Prerequisites already in production: 027 (RLS on, no grants), 029 (`fz_is_household_party`, `fz_is_active_member`), 030 (finanzapp_users policies), 028 (FZ409 trigger). The apply takes only brief table-level locks for `ALTER FUNCTION` / `CREATE POLICY` / `GRANT` on `finanzapp_households` (a tiny table); the file fails fast after 5s instead of queueing behind a long transaction. Do this slice's apply together with, or independently of, the later C9.a slices (nothing here depends on them).
 
-0. The deltas 1-8 above are ACCEPTED and decisions A-C are taken (pending). C9.c itself needs the user's explicit go-ahead.
+0. The deltas 1-8 above are ACCEPTED and decisions A-C are KEPT as Go parity (user, 2026-10-13). C9.c itself needs the user's explicit go-ahead.
 1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). Nothing here changes data.
 2. Pre-checks (all read-only):
 
