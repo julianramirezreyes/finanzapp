@@ -1675,6 +1675,187 @@ rollback;
 6. C9.d (two-account E2E) is a later step, after C9.b and the remaining C9.a slices: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close.
 7. Rollback if needed: apply `supabase/rollback/20250101000047_fz_households.down.sql`, then `supabase/rollback/20250101000046_fz_household_legacy_search_path.down.sql`. No data is touched; `FZ_DS_HOUSEHOLD` is still `http`.
 
+## fz_periods and fz_settlements (20250101000048, 20250101000049, C9.a slices 2 and 3) - local only until C9.c
+
+Local only. Slices 2 (periods) and 3 (settlement) of C9.a (remaining: snapshots, then policies/remaining tables). Ports `period_service.go` + `period_handler.go` (`GET/POST /households/{h}/periods`) and `settlement_service.go` + `settlement_row.go` + `settlement_handler.go` (`POST /households/{h}/periods/{p}/settle`, `GET /households/{h}/periods/{p}/settlement`). No Dart repository exists yet (C9.b); `FZ_DS_HOUSEHOLD` stays `http`.
+
+| File | Content |
+|---|---|
+| `20250101000048_fz_periods.sql` | One SELECT policy `fz_periods_select` (`fz_is_active_member(household_id)`: ACTIVE members only) + column-level SELECT (`id, household_id, year, month, start_date, end_date, status, created_at`) for `authenticated`; NO client INSERT/UPDATE/DELETE. RPCs (SECURITY DEFINER, `search_path = ''`, caller only from `auth.uid()`, EXECUTE `authenticated` only): `fz_list_periods(p_household_id)`, `fz_create_period(p_household_id, p_year, p_month)`. Internal `fz_period_json(finanzapp_periods)` (EXECUTE revoked from every API role). |
+| `20250101000049_fz_settlements.sql` | One SELECT policy `fz_settlements_select` (active member of the period's household, reads periods as the invoking role, so 048 is a prerequisite) + column-level SELECT on all 18 columns; NO client writes. RPCs (same discipline): `fz_toggle_settlement(p_period_id)`, `fz_get_settlement(p_period_id)`. Internal `fz_settlement_compute(uuid)` and `fz_settlement_row_json(finanzapp_settlements)` (EXECUTE revoked from every API role). No new table, no table-level grant. |
+
+Down files: `supabase/rollback/20250101000049_fz_settlements.down.sql` then `..._048_fz_periods.down.sql` (049 first). Data is never touched by either.
+
+### Response shapes (input for C9.b)
+
+- `fz_list_periods(household)` -> jsonb ARRAY (`[]` when empty), newest first (`year desc, month desc`), each `{id, household_id, year, month, start_date, end_date, status, created_at}` with dates as `YYYY-MM-DDT00:00:00Z` (Go list format). `fz_create_period(household, year, month)` -> the same object for the (possibly pre-existing) period. `Period.fromJson` reads it as is. `PeriodRepository.createPeriod` returns void, so the Dart side ignores the body.
+- `fz_get_settlement(period)` and `fz_toggle_settlement(period)` -> jsonb `{period_id, total_amount, share_a, share_b, paid_by_a, paid_by_b, diff_a, diff_b, debtor_id, creditor_id, balance, proportion_a, proportion_b}`; `debtor_id` / `creditor_id` are JSON null when balanced (`Settlement.fromJson` maps null to `''`). Numbers are JSON numerics (`350000.00` or `0.75`); the Dart side must read them as `num`. The Dart repository calls the RPCs with ONLY the period id; `getSettlement(householdId, periodId)` / `executeSettlement(householdId, periodId)` keep their signatures and ignore the household id.
+- Error contract (`mapPostgrestError`): `FZ401` no session; `FZ400` validation (year outside 1900..2200, month outside 1..12, null); `FZ403` not an active member of the (period's) household, including nonexistent ids, pending / closed households and removed members; `FZ423` toggling a LOCKED period (maps to `PeriodClosedFailure`). All messages are Spanish.
+- `executeSettlement` is a TOGGLE (as in Go): the first call settles, the next call on the same settled period reopens it. The UI must refresh the period list / preview after each call. Both members can do either direction.
+
+### Go semantics ported (verbatim in behavior)
+
+- Periods: a period is a calendar month of a household (`start_date` = first day, `end_date` = last day; the month number is the Bogota calendar month the caller asks for or, for transactions, the one `fz_tx_period_for` derives). A period created here and the one a household transaction creates for the same month are the SAME row (pgTAP-proven in both orders, including the Bogota boundary 2026-08-01 04:30 UTC = July).
+- Settlement math (spec RPC-1, exact): incomes and payments are summed from the snapshot items of the period's (household, year, month) with `is_excluded = false` per payer (user_a / user_b; other or NULL payers are ignored). Proportion: `equal` -> 0.5, `custom` -> clamp(`custom_split_a`, 0, 1), `proportional` / any other / NO config row -> incomeA / (incomeA + incomeB), 0.5 when both are 0 (default 'proportional' since 025). `shareA = round(total * proportionA, 2)`, `shareB = round(total - shareA, 2)`, `diff = paid - share`, threshold `diff > 0.005` decides creditor / debtor / amount, else balanced (amount 0, no debtor, no creditor).
+- Frozen row (`finanzapp_settlements`, one per period): incomes, total, proportions (stored with 4 decimals), responsibilities, paid, deltas, debtor, creditor, amount due, status `pending`. A READ of a settled period returns the stored (4-decimal) values; the settle / reopen / open-preview responses carry the unrounded proportions (same quirk as Go).
+- Reopen: status back to `open` and the frozen row deleted in the same transaction; the response is a live preview over the CURRENT data.
+- The snapshot is read AS IT IS. Go never synced it nor checked its freshness when settling, so: a period with no snapshot settles at zero (balanced, proportion 0.5, frozen row of zeros); a stale snapshot settles on its stale numbers. This slice does NOT use `sync_household_snapshot` (slice 4); the UI/user flow (sync, then settle) stays as it was.
+- A settled period with no frozen row (legacy) reads as a live preview and can be reopened (the delete is a no-op).
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C9.c
+
+Slice 2 (periods):
+
+1. **Create is idempotent.** An existing (household, year, month) returns that row untouched (any status, even settled) instead of Go's HTTP 409 on the unique violation. Race-safe (`ON CONFLICT DO NOTHING` + re-select; 6 parallel sessions on a fresh month -> one row, one id).
+2. **Validation.** Year 1900..2200 and month 1..12, else `FZ400` (Go stored anything, e.g. month 0 or 13, with `time.Date` normalizing only the dates).
+3. **Locking.** `fz_create_period` takes the household row `FOR SHARE`, so a concurrent remove / close (`FOR UPDATE`) serializes with it. Go checked membership and wrote without a lock.
+4. **Error vocabulary.** Stable FZ codes + Spanish messages (Go: plain-text 403/400/500). Stranger and nonexistent household are both `FZ403`, as in Go.
+
+Slice 3 (settlement):
+
+5. **Locked periods are not toggled.** Go treated `locked` as "not settled": the first toggle turned it into `settled` and the next one into `open`, bypassing the lock. Now `FZ423` and nothing changes. (Nothing in Go's code ever sets `locked`, so no production period is expected to be affected; check (f) below.)
+6. **Concurrent toggles serialize.** Household `FOR SHARE` + period `FOR UPDATE`: two simultaneous toggles behave like two sequential Go calls (settle, then reopen) instead of both freezing; a concurrent remove / close waits for the toggle. Real two-session check: the second toggle blocked until the first committed, then reopened; a third-session remove waited for both.
+7. **Exact decimal arithmetic.** `numeric` instead of Go's `float64`. Identical on every spec fixture; differs only when a half-cent tie is misrepresented in binary: Go `round(1.15 * 0.5, 2)` gives 0.57 (1.15 is 1.14999...), the RPC gives 0.58 (round half away from zero on the exact value, spec RPC-14). The sums are exact in both (numeric(15,2) columns).
+8. **Uniform denial.** Non-member, period of another household, pending / closed household, removed member and nonexistent period all answer the same `FZ403` "No tienes acceso a este periodo" (Go: 403 for a stranger or a mismatched household, a 500 "period not found" for a missing id).
+9. **Household id is derived from the period.** The RPCs take the period id only; Go's route carried both and rejected a mismatch, which can no longer happen.
+10. **Response omits `id` and `created_at`.** Go always sent a zero UUID and a zero time for them; the Dart `Settlement` never read them.
+11. **Policy visibility.** The client can now read `finanzapp_periods` and `finanzapp_settlements` directly (active members of the household only; the frozen row includes both incomes and the debtor / creditor ids). Go exposed no such path.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 24 files, 1741 tests pass (baseline for these slices: 22 files, 1547). New files: `22_periods.test.sql` (85) and `23_settlement.test.sql` (109). RED observed first for both (22: every list/create/catalog assertion failing with `function public.fz_list_periods(unknown) does not exist`; 23: fixtures loaded, 23 of the first 33 assertions failing and the file aborting at the first call to the missing `fz_get_settlement`). Mutation checks on the GREEN suites: periods (list order asc, active-status check removed, month check removed, policy `using (true)`) and settlement (`round` -> `trunc`, clamp removed, threshold 0.005 -> 0.015, excluded filter removed, equal 0.5 -> 0.4, zero-income branch removed, locked check removed, delete on reopen removed) each failed the expected assertions. Money fixtures (spec RPC-1) pass exactly: proportional 3,000,000 / 1,000,000 with expenses 400,000 / 600,000 -> shares 750,000 / 250,000, diffs -350,000 / +350,000, creditor B, debtor A, amount due 350,000; equal 50/50; custom 1.4 -> proportion 1 (and -0.3 -> 0, 0.6 -> 60/40); zero income -> 0.5 (with and without a config row); 100.01 -> 50.01 / 50.00; balanced -> amount 0 with NULL debtor / creditor; excluded, non-member and payer-less items ignored; one cent total -> 0.01 / 0 balanced; 0.03 -> 0.02 / 0.01 with a 0.01 creditor amount (threshold); atomicity (a failing settlement INSERT leaves the period open with no row; a failing DELETE on reopen leaves it settled with its row). Migrations: apply, re-apply, down x2, chain down (049 then 048) and up again OK. Real concurrency checks OK (6 parallel `fz_create_period` -> one row; two toggles + a remove serialized).
+
+### Production apply (C9.c, slices 2 and 3) - user runs, NOT applied by the agent
+
+Files, in this order, both idempotent with `lock_timeout = 5s` (apply them together with, or after, the slice 1 files 046 and 047; 048 needs 029 and 047, 049 needs 048): (1) `supabase/migrations/20250101000048_fz_periods.sql`, (2) `supabase/migrations/20250101000049_fz_settlements.sql`. They take brief table-level locks for `CREATE POLICY` / `GRANT` on `finanzapp_periods` and `finanzapp_settlements` (small tables) and fail fast after 5s. No data is written. The Go API is unaffected (it uses a role that bypasses RLS; the new policies and grants are for `authenticated`).
+
+0. The deltas 1-11 above need the user's explicit acceptance, and C9.c itself the explicit go-ahead.
+1. Backup first (T0.7 procedure, new dated folder). Nothing here changes data.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) prerequisites exist: expect 4 rows (fz_is_active_member, fz_tx_period_for, fz_get_my_household from 047, check_period_locked)
+select proname, prosecdef, proconfig from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_is_active_member', 'fz_tx_period_for', 'fz_get_my_household', 'check_period_locked') order by proname;
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_list_periods', 'fz_create_period', 'fz_period_json', 'fz_toggle_settlement', 'fz_get_settlement',
+                  'fz_settlement_compute', 'fz_settlement_row_json');
+
+-- (c) baseline fz_ function count before: expect 64 (57 + the 7 of slice 1); after both files it must be 71
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+
+-- (d) RLS on, ZERO policies and ZERO grants to API roles today on both tables: expect t, t, 0, 0, 0, 0
+select relname, relrowsecurity from pg_class where oid in ('public.finanzapp_periods'::regclass, 'public.finanzapp_settlements'::regclass) order by relname;
+select tablename, count(*) from pg_policies where tablename in ('finanzapp_periods', 'finanzapp_settlements') group by 1;
+select table_name, count(*) from information_schema.role_table_grants
+where table_name in ('finanzapp_periods', 'finanzapp_settlements') and grantee in ('anon', 'authenticated') group by 1;
+
+-- (e) BASELINES (record them; after the apply the same queries must return identical numbers - the apply writes no data)
+select status, count(*) as periods, min(year * 100 + month) as first_ym, max(year * 100 + month) as last_ym
+from public.finanzapp_periods group by status order by status;
+select h.status as household_status, p.status as period_status, count(*) as periods
+from public.finanzapp_periods p join public.finanzapp_households h on h.id = p.household_id group by 1, 2 order by 1, 2;
+select s.status, count(*) as settlements, sum(s.amount_due) as total_amount_due, count(*) filter (where s.amount_due = 0) as balanced
+from public.finanzapp_settlements s group by s.status order by 1;
+select count(*) as total_settlements from public.finanzapp_settlements;
+
+-- (f) data shapes the new rules treat specially (info). LOCKED periods (delta 5): expect 0 (Go never sets 'locked').
+select count(*) as locked_periods from public.finanzapp_periods where status = 'locked';
+-- periods whose month is outside 1..12 or year outside 1900..2200 (Go stored anything; the RPCs never create them): expect 0
+select id, household_id, year, month from public.finanzapp_periods where month not between 1 and 12 or year not between 1900 and 2200;
+-- consistency Go maintained: settled periods WITHOUT a frozen row (read as a preview) and frozen rows of NON-settled periods
+-- (reopen deletes them; a row on an open period would be stale). Record both.
+select count(*) filter (where s.id is null) as settled_without_row from public.finanzapp_periods p
+left join public.finanzapp_settlements s on s.period_id = p.id where p.status = 'settled';
+select count(*) as rows_on_non_settled_periods from public.finanzapp_settlements s
+join public.finanzapp_periods p on p.id = s.period_id where p.status <> 'settled';
+
+-- (g) budget configs the math reads: households with a config, split methods, custom splits outside 0..1 (clamped, info),
+--     NULL split_method / custom_split_a (treated as proportional / 0.5, info)
+select split_method, count(*) as configs, count(*) filter (where custom_split_a < 0 or custom_split_a > 1) as custom_out_of_range,
+       count(*) filter (where custom_split_a is null) as custom_null
+from public.finanzapp_budget_configs where household_id is not null group by 1 order by 1;
+
+-- (h) settled periods and their snapshot: a settled period whose snapshot no longer exists or has no items (info)
+select p.id, p.year, p.month, (select count(*) from public.finanzapp_household_snapshots hs
+  where hs.household_id = p.household_id and hs.year = p.year and hs.month = p.month) as snapshots
+from public.finanzapp_periods p where p.status = 'settled' order by p.year, p.month;
+
+-- (i) LOCK WAITERS: nobody holds or waits for locks on the three tables, no idle-in-transaction sessions.
+--     Expect 0 and 0 (re-run right before applying).
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_periods', 'finanzapp_settlements', 'finanzapp_households') and not l.granted;
+select count(*) from pg_stat_activity
+where state like 'idle in transaction%' and datname = current_database() and now() - state_change > interval '10 seconds';
+```
+
+3. Apply the two files in order (Supabase MCP `execute_sql` / SQL Editor). If one times out (5s lock timeout), check the catalog before retrying (idempotent).
+4. Verification (read-only):
+
+```sql
+-- the 4 API RPCs: secdef t / search_path "" / anon f / auth t; the 3 internal helpers: anon f / auth f
+select proname, pg_get_function_identity_arguments(oid) as args, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_list_periods', 'fz_create_period', 'fz_toggle_settlement', 'fz_get_settlement',
+                  'fz_period_json', 'fz_settlement_compute', 'fz_settlement_row_json')
+order by proname;
+
+-- total fz_ functions: expect 71 (64 + 7); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- periods: 1 policy, 8 SELECT column grants, settlements: 1 policy, 18 SELECT column grants; no table-level grants and no
+-- INSERT / UPDATE column privileges for API roles on either: expect 1, 8, 1, 18, 0, 0, 0
+select count(*) from pg_policies where tablename = 'finanzapp_periods';
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_periods' and grantee = 'authenticated' and privilege_type = 'SELECT';
+select count(*) from pg_policies where tablename = 'finanzapp_settlements';
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_settlements' and grantee = 'authenticated' and privilege_type = 'SELECT';
+select count(*) from information_schema.role_table_grants
+where table_name in ('finanzapp_periods', 'finanzapp_settlements') and grantee in ('anon', 'authenticated');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_periods', 'finanzapp_settlements')
+  and grantee in ('anon', 'authenticated') and privilege_type in ('INSERT', 'UPDATE');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_periods', 'finanzapp_settlements') and grantee = 'anon';
+
+-- no other table changed: still no table-level grants anywhere and RLS on everywhere: expect 0 and 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- the baselines (e) are unchanged (the apply writes no data)
+
+-- functional check as a real household member (replace the uuids; EVERYTHING rolls back, nothing is written):
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select public.fz_list_periods('<your-household-uuid>');          -- same periods, newest first, as the Go app shows
+select * from public.finanzapp_periods;                           -- only your household's periods
+select public.fz_get_settlement('<a-settled-period-uuid>');       -- the FROZEN numbers the Go screen shows
+select public.fz_get_settlement('<an-open-period-uuid>');         -- the live preview (compare with the Go preview)
+-- optional, still inside the transaction: settle an OPEN period and reopen it; the rollback below undoes both
+-- select public.fz_toggle_settlement('<an-open-period-uuid>');
+rollback;
+-- as a second, UNRELATED user: fz_list_periods(<your household>) raises FZ403 and the table selects return 0 rows
+```
+
+5. Go keeps working (048 and 049 add policies and grants for `authenticated`, which Go does not use, and functions): with the existing app build open the periods / settlement screen (preview of an open period, frozen numbers of a settled one) and confirm it loads as before; do NOT settle / reopen in production just to test (a rolled-back transaction above is the safe check).
+6. C9.d (two-account E2E) is a later step, after C9.b and the remaining C9.a slices: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close.
+7. Rollback if needed: apply `supabase/rollback/20250101000049_fz_settlements.down.sql`, then `supabase/rollback/20250101000048_fz_periods.down.sql`. No data is touched (frozen rows and period statuses stay); `FZ_DS_HOUSEHOLD` is still `http`.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
