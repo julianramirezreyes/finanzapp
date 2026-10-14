@@ -1494,6 +1494,187 @@ rollback;
 6. C8.d smoke (after C8.b ships a build with `FZ_DS_HISTORY=supabase`): open the history screen for the current month, a previous month and the yearly summary; compare every figure with the Go build (same account, same period); check a month with a household expense (personal vs household split) and one with a transfer (movements counts it twice); move across the month edge if you have a transaction near 00:00 Bogota.
 7. Rollback if needed: apply `supabase/rollback/20250101000045_fz_history.down.sql`; flip `FZ_DS_HISTORY=http`. No data is touched.
 
+## fz_household_legacy_search_path and fz_households (20250101000046, 20250101000047, C9.a slice 1: membership) - local only until C9.c
+
+Local only. First slice of C9.a (the others, in order: periods, settlement, snapshots, policies/remaining tables, are separate later commits and are NOT part of this apply). Ports `household_service.go` + `household_handler.go` (`GET /households/me`, `POST /households/request`, `POST /households/{id}/accept`, `POST /households/{id}/invite`, `DELETE /households/{id}/members/{memberId}`, `DELETE /households/{id}`). No Dart repository exists yet (C9.b); `FZ_DS_HOUSEHOLD` stays `http`.
+
+| File | Content |
+|---|---|
+| `20250101000046_fz_household_legacy_search_path.sql` | Metadata only: `alter function check_single_active_household() set search_path = public, extensions, pg_temp` (guarded by `to_regprocedure`; body md5 unchanged, pgTAP 20). Without it the FZ409 rule fails with 42P01 when fired from a SECURITY DEFINER RPC (search_path = ''). Go keeps working (same default path resolution). |
+| `20250101000047_fz_households.sql` | One SELECT policy `fz_households_select_party` (`fz_is_household_party(id)`: owner or invitee, ANY status) + column-level SELECT (`id, user_a_id, user_b_id, status, created_at, closed_at`) for `authenticated`; NO client INSERT/UPDATE/DELETE. RPCs (all SECURITY DEFINER, `search_path = ''`, caller only from `auth.uid()`, EXECUTE `authenticated` only): `fz_get_my_household()`, `fz_request_household(p_email)`, `fz_accept_household(p_household_id)`, `fz_invite_household_member(p_household_id, p_email)`, `fz_remove_household_member(p_household_id, p_member_id)` (target id, never the caller), `fz_close_household(p_household_id)`. Plus internal `fz_household_json(uuid)` (SECURITY INVOKER, EXECUTE revoked from every API role). |
+
+Down files: `supabase/rollback/20250101000047_fz_households.down.sql` then `..._046_..._down.sql` (047 first). Data is never touched by either.
+
+### Response shapes (input for C9.b)
+
+- `fz_get_my_household()` -> jsonb `{id, user_a_id, user_b_id, user_a_email, user_b_email, status, created_at[, closed_at]}` or SQL `null` (no household; the Go 404). Exactly the keys `Household.fromJson` reads. `fz_request_household` returns the same JSON for the new pending row. The other four return void.
+- Error contract (`mapPostgrestError`): `FZ401` no session; `FZ400` validation (blank email, request/invite yourself, admin leaving); `FZ403` not a party / not the invitee / not the admin / unauthorized removal; `FZ404` unknown email; `FZ409` conflict (not pending, not active, household full, closed household, duplicate pending request, requester or a member already in another ACTIVE household). All messages are Spanish.
+
+### Go semantics ported (verbatim in behavior)
+
+- `GET /households/me`: the user's ACTIVE household, else the most recent PENDING one (`created_at desc`); closed households are never returned; both emails joined from `finanzapp_users`.
+- Request: lookup of the invitee by EXACT (case-sensitive) `finanzapp_users.email`; unknown email -> error; yourself -> error; inserts `pending` (the single-active trigger only fires for `active` rows).
+- Accept: sets `status = 'active'` on a `pending` household; the `check_single_active_household` trigger raises FZ409 when either user is active elsewhere (the RPC re-raises its English text in Spanish, same code).
+- Remove: A removes B or B leaves -> `user_b_id = NULL`; status and every other row stay. The admin cannot leave ("delete household instead"). Anything else is "unauthorized action".
+- Invite: admin only; the slot (`user_b_id`) must be empty; lookup by email; not yourself; `UPDATE user_b_id`. On an ACTIVE household the invitee is attached directly (the trigger enforces the single-active rule); on a PENDING household with an empty slot the invitee stays pending and must accept.
+- Close: admin (user_a) only; status must be `active`; sets `status = 'closed'` and `closed_at = now()`; members are NOT detached. Closing releases the single-active rule (pgTAP: A accepts another pending household afterwards).
+- What happens to data on remove/close: NOTHING is deleted or modified (periods, snapshots, settlements, budgets, transactions, items stay). Access simply disappears because every household-data policy requires ACTIVE membership (`fz_is_active_member`): a removed member and both members of a closed household see no household budgets/transactions (pgTAP-proven against the existing budget and transaction policies). Each user's own transactions stay visible to them through account ownership, and a user's history keeps counting their own household-context rows (C8 decision).
+- Email lookup oracle: as in Go, a user with a session can learn whether an email has a FinanzApp profile (FZ404 vs success on request, and on invite for the household admin). No difference introduced; no additional information is revealed (the invitee's membership in another household is NOT checked at request time, it only surfaces at accept as the generic FZ409).
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C9.c
+
+1. **Accept: invitee only.** Go let either party accept, including the requester accepting their own request. Now `FZ403` for the requester. NOTE for C9.b/UI: `household_screen.dart` shows the "Aceptar Invitacion" button to BOTH parties of a pending household; the requester will now get a Spanish error (the UI should hide the button for the requester, a small C9.b change).
+2. **Request while already active.** Go created the pending row and failed later at accept. Now `FZ409 "Ya perteneces a un hogar activo"` at request time for a requester who is active in a household. The invitee's state is deliberately NOT checked at request (would leak another user's membership).
+3. **Duplicate pending requests.** Go allowed unlimited pending rows between the same two users (a harassment/clutter vector: the invitee only ever sees the newest). Now `FZ409` when a pending household already exists between the two users in either direction. Blank email -> `FZ400`.
+4. **Closed households are immutable.** Remove and invite on a `closed` household are `FZ409` (Go allowed both, including adding a user to a closed household).
+5. **Uniform denial for non-members.** Accept, invite, remove and close answer a non-party and a nonexistent id with the same `FZ403` (Go: 500 for a missing id, 403/other text for a stranger; no id probing).
+6. **Error vocabulary.** Stable FZ codes + Spanish messages (Go: English plain-text 400/500 bodies, `mapDBError` 500 for the trigger text because the old ERRCODE P0001 was unmapped; since 028 it is FZ409).
+7. **Policy visibility.** The client can now read `finanzapp_households` directly (the six columns, rows where it is owner or invitee in any status, including closed ones). Go exposed no such path; no secret column exists. Writes stay RPC-only.
+8. **Concurrency.** Mutating RPCs lock the household row (`FOR UPDATE`); real two-session check: a second concurrent accept blocks until the first commits and then fails with "El hogar no esta pendiente". Go did read-then-write without a lock.
+
+### PRODUCT DECISIONS for the user (implemented default = Go parity; change only if you decide otherwise)
+
+- **A. Invite into an ACTIVE household adds the person WITHOUT consent** (Go parity). The schema has one status per household, so a "pending member" of an active household cannot be represented; the invitee becomes an active member the moment the admin submits the email (the UI says "Invitacion enviada"). The only consent-based path is request -> accept (pending household). A consent-based alternative needs a schema change (e.g. a pending-invite table) and is out of scope for this migration slice. Decide: keep Go parity, or schedule the alternative.
+- **B. A pending household cannot be cancelled by the requester**, only emptied (A "removes" B, which leaves an orphan pending row with an empty slot that can be re-invited). Go parity; no new cancel action was added. The orphan is harmless (grants nothing). Decide if a cancel (close of a pending household) is wanted.
+- **C. The solo-active household path is gone.** In Go the requester could "accept" their own orphan pending household and become the sole active member, then invite B (instant add). With delta 1 that path no longer exists; a household with a free slot now arises only after a member leaves/is removed from an ACTIVE household.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 22 files, 1547 tests pass (baseline before C9.a: 20 files, 1414). New files: `20_household_search_path.test.sql` (9), `21_household_membership.test.sql` (124; users A/B/C/D/E/G). RED observed first for both: 20 -> 4 of 9 failing (`have: NULL` proconfig; 42P01 instead of FZ409 from an empty search_path), 21 -> `function public.fz_get_my_household() does not exist` plus failing catalog/policy/grant assertions. Mutation checks on the GREEN suite (requester-accept check removed; policy switched to active-member; closed check removed from remove; admin check removed from close; FZ409 rewrap removed) each failed the expected assertions. Migrations: apply, re-apply, down x2, chain down (047 then 046) and up again OK. Real two-session concurrency check (double accept; accept blocked by the single-active trigger) OK.
+
+### Production apply (C9.c, slice 1) - user runs, NOT applied by the agent
+
+Files, in this order, both idempotent with `lock_timeout = 5s`: (1) `supabase/migrations/20250101000046_fz_household_legacy_search_path.sql`, (2) `supabase/migrations/20250101000047_fz_households.sql`. Prerequisites already in production: 027 (RLS on, no grants), 029 (`fz_is_household_party`, `fz_is_active_member`), 030 (finanzapp_users policies), 028 (FZ409 trigger). The apply takes only brief table-level locks for `ALTER FUNCTION` / `CREATE POLICY` / `GRANT` on `finanzapp_households` (a tiny table); the file fails fast after 5s instead of queueing behind a long transaction. Do this slice's apply together with, or independently of, the later C9.a slices (nothing here depends on them).
+
+0. The deltas 1-8 above are ACCEPTED and decisions A-C are taken (pending). C9.c itself needs the user's explicit go-ahead.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). Nothing here changes data.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) helpers and the legacy trigger function exist: expect 3 rows; record md5 and proconfig of the trigger function
+--     (proconfig NULL today). The md5 must be identical after the apply (metadata-only change).
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5 from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_is_household_party', 'fz_is_active_member', 'check_single_active_household') order by proname;
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_get_my_household', 'fz_request_household', 'fz_accept_household', 'fz_invite_household_member',
+                  'fz_remove_household_member', 'fz_close_household', 'fz_household_json');
+
+-- (c) baseline fz_ function count before the apply: expect 57
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+
+-- (d) finanzapp_households: RLS on, ZERO policies and ZERO grants to API roles today: expect t, 0, 0
+select relrowsecurity from pg_class where oid = 'public.finanzapp_households'::regclass;
+select count(*) from pg_policies where tablename = 'finanzapp_households';
+select count(*) from information_schema.role_table_grants
+where table_name = 'finanzapp_households' and grantee in ('anon', 'authenticated');
+
+-- (e) BASELINE of households by status and member shape (record it; after the apply the same query must be identical)
+select status, (user_b_id is not null) as has_user_b, (closed_at is not null) as has_closed_at, count(*) as households
+from public.finanzapp_households group by 1, 2, 3 order by 1, 2, 3;
+select count(*) as total_households, count(distinct user_a_id) as distinct_admins from public.finanzapp_households;
+
+-- (f) members per household and the rule the trigger protects: users in more than one ACTIVE household. Expect 0 rows.
+select u.id, count(*) as active_households from (
+  select user_a_id as id from public.finanzapp_households where status = 'active'
+  union all
+  select user_b_id from public.finanzapp_households where status = 'active' and user_b_id is not null
+) u group by u.id having count(*) > 1;
+
+-- (g) data shapes the new rules treat specially (info, no action needed): pending duplicates between the same pair
+--     (Go allowed them; the new request RPC refuses new ones), active households with an empty slot, orphan pending rows
+select least(user_a_id, user_b_id) as u1, greatest(user_a_id, user_b_id) as u2, count(*) as pending_rows
+from public.finanzapp_households where status = 'pending' and user_b_id is not null
+group by 1, 2 having count(*) > 1;
+select count(*) filter (where status = 'active' and user_b_id is null) as active_without_b,
+       count(*) filter (where status = 'pending' and user_b_id is null) as orphan_pending,
+       count(*) filter (where status = 'closed') as closed
+from public.finanzapp_households;
+
+-- (h) households with data attached (periods/snapshots/budgets) per status: info, shows what close/remove leaves behind
+select h.status, count(distinct h.id) as households, count(distinct p.id) as periods, count(distinct s.id) as snapshots
+from public.finanzapp_households h
+left join public.finanzapp_periods p on p.household_id = h.id
+left join public.finanzapp_household_snapshots s on s.household_id = h.id
+group by h.status order by h.status;
+
+-- (i) emails that would be ambiguous for the exact-match lookup (same email differing only by case): expect 0 rows
+select lower(email), count(*) from public.finanzapp_users group by 1 having count(*) > 1;
+
+-- (j) LOCK WAITERS: nobody holds or waits for locks on finanzapp_households / finanzapp_users, no idle-in-transaction
+--     sessions. Expect 0 and 0 (re-run right before applying).
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_households', 'finanzapp_users') and not l.granted;
+select count(*) from pg_stat_activity
+where state like 'idle in transaction%' and datname = current_database() and now() - state_change > interval '10 seconds';
+```
+
+3. Apply the two files in order (Supabase MCP `execute_sql` / SQL Editor). If one times out (5s lock timeout), check the catalog before retrying (idempotent).
+4. Verification (read-only):
+
+```sql
+-- trigger function: search_path pinned, body md5 EQUAL to the pre-check (a), still secdef f, still not executable by API roles
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where oid = 'public.check_single_active_household()'::regprocedure;
+-- expect prosecdef f, proconfig {"search_path=public, extensions, pg_temp"}, same md5, anon_exec f, auth_exec f
+
+-- the 6 RPCs: secdef t / search_path "" / anon f / auth t; the internal builder: secdef f / anon f / auth f
+select proname, pg_get_function_identity_arguments(oid) as args, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_get_my_household', 'fz_request_household', 'fz_accept_household', 'fz_invite_household_member',
+                  'fz_remove_household_member', 'fz_close_household', 'fz_household_json')
+order by proname;
+
+-- total fz_ functions: expect 64 (57 + 7); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- households: exactly 1 policy, 6 SELECT column grants for authenticated, no table-level grants, no write privileges,
+-- anon has nothing: expect 1, 6, 0, 0, 0
+select count(*) from pg_policies where tablename = 'finanzapp_households';
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_households' and grantee = 'authenticated' and privilege_type = 'SELECT';
+select count(*) from information_schema.role_table_grants
+where table_name = 'finanzapp_households' and grantee in ('anon', 'authenticated');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_households' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_households' and grantee = 'anon';
+
+-- no other table changed: still no table-level grants anywhere and RLS on everywhere: expect 0 and 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- the baseline (e) is unchanged (the apply writes no data)
+
+-- functional check as a real household user (replace the uuid; rolls back, nothing is written):
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select public.fz_get_my_household();                       -- same household/status/emails the Go app shows
+select id, status, user_a_id, user_b_id from public.finanzapp_households;   -- only rows where you are owner or invitee
+rollback;
+-- as a second, UNRELATED user: fz_get_my_household() is null and the table select returns 0 rows
+```
+
+5. Go keeps working (046 is metadata only; 047 adds a policy and grants for `authenticated`, which Go does not use, and functions): with the existing app build open the household screen (active household, members dialog) and confirm it loads as before; do NOT invite/accept/remove/close in production just to test.
+6. C9.d (two-account E2E) is a later step, after C9.b and the remaining C9.a slices: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close.
+7. Rollback if needed: apply `supabase/rollback/20250101000047_fz_households.down.sql`, then `supabase/rollback/20250101000046_fz_household_legacy_search_path.down.sql`. No data is touched; `FZ_DS_HOUSEHOLD` is still `http`.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
