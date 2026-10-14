@@ -10,6 +10,7 @@ const _supabaseDefaults = {
   RepoKey.budgets,
   RepoKey.vault,
   RepoKey.assets,
+  RepoKey.automation,
 };
 
 void main() {
@@ -29,7 +30,7 @@ void main() {
 
   group('DataSourceFlags.resolve', () {
     test(
-      'defaults user, accounts, transactions, budgets, vault and assets to supabase, the rest to http',
+      'defaults user, accounts, transactions, budgets, vault, assets and automation to supabase, the rest to http',
       () {
         final flags = DataSourceFlags.resolve(all: '', byKey: const {});
         for (final key in _supabaseDefaults) {
@@ -42,6 +43,16 @@ void main() {
         }
       },
     );
+
+    test('FZ_DS_AUTOMATION=http still overrides the supabase default', () {
+      final flags = DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.automation: 'http'},
+      );
+      expect(flags.of(RepoKey.automation), DataSource.http);
+      expect(flags.of(RepoKey.vault), DataSource.supabase);
+      expect(flags.of(RepoKey.assets), DataSource.supabase);
+    });
 
     test('FZ_DS_VAULT=http still overrides the supabase default', () {
       final flags = DataSourceFlags.resolve(
@@ -111,14 +122,14 @@ void main() {
     test('each key is independent', () {
       final flags = DataSourceFlags.resolve(
         all: '',
-        byKey: const {RepoKey.automation: 'supabase'},
+        byKey: const {RepoKey.tax: 'supabase'},
       );
-      expect(flags.of(RepoKey.automation), DataSource.supabase);
+      expect(flags.of(RepoKey.tax), DataSource.supabase);
       for (final key in _supabaseDefaults) {
         expect(flags.of(key), DataSource.supabase, reason: key.name);
       }
       for (final key in RepoKey.values.where(
-        (k) => k != RepoKey.automation && !_supabaseDefaults.contains(k),
+        (k) => k != RepoKey.tax && !_supabaseDefaults.contains(k),
       )) {
         expect(flags.of(key), DataSource.http, reason: key.name);
       }
@@ -154,7 +165,7 @@ void main() {
 
   group('dataSourceFlagsProvider', () {
     test(
-      'defaults user, accounts, transactions, budgets, vault and assets to supabase, the rest to http',
+      'defaults user, accounts, transactions, budgets, vault, assets and automation to supabase, the rest to http',
       () {
         final container = ProviderContainer();
         addTearDown(container.dispose);

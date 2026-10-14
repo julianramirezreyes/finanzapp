@@ -39,28 +39,33 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 }
 
 void main() {
-  test('default flags select the Http implementations', () {
-    final container = _container();
-    final AutomationRepository automation = container.read(
-      automationRepositoryProvider,
-    );
-    final TaxRepository tax = container.read(taxRepositoryProvider);
-    final HistoryRepository history = container.read(historyRepositoryProvider);
-    expect(automation, isA<HttpAutomationRepository>());
-    expect(tax, isA<HttpTaxRepository>());
-    expect(history, isA<HttpHistoryRepository>());
-  });
+  test(
+    'default flags select Supabase for automation, Http for tax and history',
+    () {
+      final container = _container();
+      final AutomationRepository automation = container.read(
+        automationRepositoryProvider,
+      );
+      final TaxRepository tax = container.read(taxRepositoryProvider);
+      final HistoryRepository history = container.read(
+        historyRepositoryProvider,
+      );
+      expect(automation, isA<SupabaseAutomationRepository>());
+      expect(tax, isA<HttpTaxRepository>());
+      expect(history, isA<HttpHistoryRepository>());
+    },
+  );
 
-  test('FZ_DS_AUTOMATION=supabase selects the Supabase implementation', () {
+  test('FZ_DS_AUTOMATION=http selects the Http implementation', () {
     final container = _container(
       flags: DataSourceFlags.resolve(
         all: '',
-        byKey: const {RepoKey.automation: 'supabase'},
+        byKey: const {RepoKey.automation: 'http'},
       ),
     );
     expect(
       container.read(automationRepositoryProvider),
-      isA<SupabaseAutomationRepository>(),
+      isA<HttpAutomationRepository>(),
     );
     expect(container.read(taxRepositoryProvider), isA<HttpTaxRepository>());
   });
