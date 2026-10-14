@@ -8,6 +8,7 @@ import 'package:finanzapp_v2/features/automation/data/supabase_automation_reposi
 import 'package:finanzapp_v2/features/history/data/history_repository.dart';
 import 'package:finanzapp_v2/features/history/data/http_history_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/http_tax_repository.dart';
+import 'package:finanzapp_v2/features/tax/data/supabase_tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/tax_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,15 +71,12 @@ void main() {
     expect(container.read(taxRepositoryProvider), isA<HttpTaxRepository>());
   });
 
-  test('tax and history supabase flags stay guarded until their phase', () {
+  test('tax supabase flag selects Supabase; history stays guarded', () {
     DataSourceFlags only(RepoKey key) =>
         DataSourceFlags.resolve(all: '', byKey: {key: 'supabase'});
 
     final tax = _container(flags: only(RepoKey.tax));
-    expect(
-      () => tax.read(taxRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
-    );
+    expect(tax.read(taxRepositoryProvider), isA<SupabaseTaxRepository>());
 
     final history = _container(flags: only(RepoKey.history));
     expect(
