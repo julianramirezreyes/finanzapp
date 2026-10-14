@@ -1168,7 +1168,7 @@ I read `tax_service.go` fully. `GetTaxStatus` does five things: (1) threshold ro
 - Dart evaluation to reproduce, in this exact order and with these exact names (they are the strings the screen shows): `Tope de Ingresos Brutos` (gross_income, `gross_income_uvt`), `Tope de Patrimonio Bruto` (gross_assets, `gross_assets_uvt`), `Tope de Compras y Consumos Totales` (total_purchases, `total_purchases_uvt`), `Tope de Consumos mediante Tarjeta de Crédito` (cc_consumption, `cc_consumption_uvt`), `Movimientos (Consignaciones, Depósitos o Inversiones)` (movements, `total_transfers_uvt`). Effective UVT = `custom_uvt_value` when it is non-null and > 0, else `thresholds.uvt_value`. `threshold_value = threshold_uvt x uvt`; `percentage = limit > 0 ? value / limit : 0`; `is_exceeded = value >= limit` (so a zero limit is "exceeded"); `uvt_value` of the DTO is the effective UVT. Note `total_consignments` is returned by the legacy function but Go never used it in the DTO.
 - Set: `rpc('fz_set_user_uvt', params: {'p_year': year, 'p_uvt_value': value})`. Aggregates: `rpc('fz_tax_aggregates', params: {'p_year': year})`. Failures through `mapPostgrestError`: `FZ400` Validation, `FZ401` Unauthenticated, `FZ404` NotFound (profile not provisioned yet).
 
-### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C7.c
+### Intentional deltas vs the Go API - ACCEPTED by the user 2026-10-13 (all six)
 
 1. **Input validation** (Go: none beyond `uvt > 0`): the year must be in 1900..2200 on both calls (`FZ400`; Go accepted any int and answered 500 for years the date constructor rejects). A UVT that is null, NaN, <= 0, that rounds to 0.00 (e.g. 0.004) or is >= 10^10 (outside `numeric(12,2)`) is `FZ400` (Go: 500 on overflow, silently stored 0.00 for a tiny value, which then counted as "no override"). Spanish messages instead of Go's English `UVT value must be positive`.
 2. **A missing `year` query parameter** no longer defaults to the server's current year: the client always sends a year (the screen already does). An unparsable year in Go also fell back to the current year; now it cannot be expressed.
@@ -1177,9 +1177,10 @@ I read `tax_service.go` fully. `GetTaxStatus` does five things: (1) threshold ro
 5. **One consistent snapshot** instead of six independent statements (a transaction inserted between Go's queries could appear in one figure and not another). Strictly safer; numbers are equal when nothing changes concurrently.
 6. **Authorization**: identity only from `auth.uid()`; the RPCs have no user parameter (a spoofed `p_user_id` is an undefined-function error, pgTAP-proven). Go also derived it from the JWT, so there is no behaviour change for honest clients; the legacy function itself stays non-executable by clients.
 
-### Needs a user decision (found while reading `tax_service.go`, affects C7.b not C7.a)
+### Decision: `should_declare` with a custom UVT - option (b), recorded 2026-10-13
 
-- **`should_declare` ignores the custom UVT in Go.** `addCategory` sets `ShouldDeclare = true` using the DEFAULT threshold UVT while building the categories; the later custom-UVT block recomputes `ThresholdValue`, `Percentage` and `IsExceeded` per category but never recomputes `ShouldDeclare`. So with a custom UVT lower or higher than the default, `is_exceeded` flags and `should_declare` can disagree. Spec SDA-7 says "thresholds use the user's UVT (custom overrides default)". Options for the Dart evaluation: (a) exact Go parity (compute `should_declare` from the default UVT, keep the inconsistency); (b) derive `should_declare` from the final categories (`any(is_exceeded)`), i.e. the custom UVT overrides everything. Recommendation: (b), it is what a user who sets a custom UVT expects, and the screen already colours categories from `is_exceeded`; but it is a visible behaviour change for users with a custom UVT. Not decided here; C7.b must not start before the decision.
+- **`should_declare` ignored the custom UVT in Go.** `addCategory` set `ShouldDeclare = true` using the DEFAULT threshold UVT while building the categories; the later custom-UVT block recomputed `ThresholdValue`, `Percentage` and `IsExceeded` per category but never `ShouldDeclare`, so with a custom UVT the flags and `should_declare` could disagree.
+- **Decided (user, 2026-10-13): option (b).** The Dart evaluation derives `should_declare` from the FINAL categories (`any(is_exceeded)` after the custom UVT, if any, is applied). This intentionally differs from Go for users with a custom UVT: a lower custom UVT can now turn it on, a higher one can turn it off. The shared contract suite skips that single scenario for the Http driver with this reason (Go keeps the old behaviour until the Http implementation is deleted).
 
 ### Go parity quirks kept on purpose (none blocks C7)
 
@@ -1198,7 +1199,7 @@ Down files (run in this order): `supabase/rollback/20250101000044_fz_tax.down.sq
 
 Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000043_fz_tax_legacy_search_path.sql`, `20250101000044_fz_tax.sql`. Prerequisites already in production: 027 (RLS on, no grants), 033 not needed (no period logic), `finanzapp_user_tax_settings` with `UNIQUE (user_id, year)` (migration 014).
 
-0. The intentional deltas above (1 to 6) and the `should_declare` question must be answered by the user before C7.b/C7.c. C7.c may proceed only after explicit authorization.
+0. The intentional deltas above (1 to 6) are ACCEPTED and the `should_declare` decision (b) is recorded (2026-10-13). C7.c may proceed only after explicit authorization.
 1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). 043 is metadata on one function; 044 adds two policies, grants and two functions; no data changes.
 2. Pre-checks (all read-only):
 
@@ -1362,3 +1363,10 @@ Restore sketch (scratch DB only, never over production without a fresh dump): `p
 | 20250101000042 (fz_recurring_payments) | 2026-10-13 | Supabase MCP `execute_sql` | same C6 backup | 7 new fns (5 RPCs secdef, `search_path=""`, anon=false, auth=true; execute also `TimeZone=UTC`; 2 internal helpers not executable), 1 policy `fz_recurring_payments_select_own`, SELECT x16 no writes. Totals: 53 `fz_*` fns, 0 PUBLIC EXECUTE, 0 secdef without empty search_path, 0 table grants, 0 RLS off, 0 payments and 904 transactions unchanged, 0 lock waiters, 0 idle-in-transaction. Optional functional check as real user timed out (connector) and was skipped: nothing to list (0 payments) |
 
 Note: `supabase_migrations` history in production is EMPTY (the Go runner kept its own `finanzapp_schema_migrations`). Applied via `execute_sql`, so no history rows were written; T0.8 (`migration repair`) is bookkeeping only.
+
+### C7.b - Dart side (local, `FZ_DS_TAX` default still `http`)
+
+- Pure domain: `lib/features/tax/domain/tax_aggregates.dart` (snapshot model, every number read as `num`) and `tax_evaluation.dart` (`evaluateTaxStatus`, no I/O), 18 unit tests in `test/features/tax/tax_evaluation_test.dart`.
+- `SupabaseTaxRepository` (`getTaxStatus(year)` = `fz_tax_aggregates` + `evaluateTaxStatus`; `updateUvtValue` = `fz_set_user_uvt`; both through `supabaseCall`); selected with `FZ_DS_TAX=supabase`. Transport tests: `test/features/tax/supabase_tax_repository_test.dart`; shared contract (Http + Supabase): `test/contract/tax_contract_test.dart`; live suite (11 tests): `test_live/tax_live_test.dart`.
+- Live suite note: it leaves users and rows in the local database; `supabase db reset` before running pgTAP again (pgTAP 12 counts global rows and fails on a polluted database).
+- C7.d smoke with a `FZ_DS_TAX=supabase` build: open the tax screen for the current and previous year and compare every figure with the Go build; set a custom UVT and check thresholds, percentages and `should_declare` move together; set it back.
