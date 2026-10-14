@@ -1328,6 +1328,168 @@ rollback;
 6. C7.d smoke (after C7.b ships a build with `FZ_DS_TAX=supabase`): open the tax screen for the current and previous year and compare every figure with the Go build; set a custom UVT and check thresholds and percentages move (and the should_declare decision once taken); set it back.
 7. Rollback if needed: apply `supabase/rollback/20250101000044_fz_tax.down.sql` then `20250101000043_fz_tax_legacy_search_path.down.sql`; flip `FZ_DS_TAX=http`. Override rows and thresholds are data and are untouched.
 
+## fz_history (20250101000045, C8.a) - local only until C8.c
+
+Local only. Ports `transaction_service.go` `GetPersonalHistory` / `GetYearlySummary` (`GET /history/personal`, `GET /history/yearly-summary`). 045 adds NO table, policy or grant: `finanzapp_transactions` keeps its single SELECT policy and column grants (033) and the client still has no write privilege. It adds two SECURITY DEFINER RPCs (`search_path = ''`, identity only from `auth.uid()`, EXECUTE `authenticated` only, no user parameter).
+
+| Object | Kind | Go source |
+|---|---|---|
+| `fz_personal_history(p_month integer default null, p_year integer default null)` -> jsonb `{total_income, total_expense, expense_personal, expense_household, movements, balance, count, transactions[]}` | RPC, DEFINER | `GetPersonalHistory` + `HistoryHandler.GetPersonalHistory` |
+| `fz_yearly_summary(p_year integer default null)` -> jsonb `{total_income, total_expense, balance, personal_income, personal_expense, household_income, household_expense}` | RPC, DEFINER | `GetYearlySummary` + `HistoryHandler.GetYearlySummary` |
+
+Both return the same JSON key names and number shapes the Dart `PersonalHistorySummary.fromJson` / `YearlySummary.fromJson` already read (`count` is a JSON integer, money is a JSON number, `transactions` is the 20-key `domain.Transaction` array shared with the transaction RPCs).
+
+### Go semantics ported (verbatim in behavior)
+
+- Rows: transactions of accounts OWNED by the caller (`accounts.user_id = auth.uid()`), soft-deleted accounts included, any context. A household partner's rows are never included. Membership status is not looked at: the caller's own household-context rows stay in their own history after the household is closed (pgTAP pins it).
+- Window: the America/Bogota calendar month / year of `transactions.date` (Go: `EXTRACT(... FROM date AT TIME ZONE 'America/Bogota')`; here a half-open instant range with `make_timestamptz(... 'America/Bogota')`, the same row set). Edges pinned in pgTAP: `2026-06-01 04:30 UTC` is May 31 23:30 Bogota (May), `05:00 UTC` is June 1 00:00 (June); `2026-01-01 04:30 UTC` is Dec 31 2025 (2025), `05:00 UTC` is 2026; `2027-01-01 04:30 UTC` is still 2026.
+- Personal history: income -> `total_income` and `movements` (no flag is looked at); expense counts only when `paid_with_credit_card` is false AND `exclude_from_balance` is false -> `total_expense`, `movements`, `expense_personal` / `expense_household` by context; transfer -> `movements += 2 x amount` only; `balance = income - expense`; `count` and `transactions` hold EVERY row of the month (also the rows the expense figures leave out), newest first. No pagination or limit (as Go).
+- Yearly summary: income -> `total_income` and `personal_income` / `household_income` by context (no flag looked at); expense under the same two flags -> `total_expense` and `personal_expense` / `household_expense`; transfers ignored; `balance = income - expense`.
+- `is_internal_transfer` is NOT a filter anywhere in Go and is not one here.
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C8.c
+
+1. **Defaults in Bogota time**: `month` / `year` omitted (NULL) default to the current month / year in America/Bogota. Go used the server clock (UTC on Render): the two differ only during the last five hours of a Bogota month / year (e.g. May 31 20:00-23:59 Bogota is already June in UTC). The Dart screen always sends month and year today, so this only matters for a call with no arguments.
+2. **Validation**: month must be 1..12 and year 1900..2200 (`FZ400`, Spanish message). Go accepted any integer and answered 200 with an empty result, and ignored an unparsable value (fell back to the current month / year). A non-numeric value cannot be expressed through the typed RPC.
+3. **Errors**: `FZ401` without a session (Go: 401 from its middleware). Go's 500 `Failed to fetch history: <SQL error>` leaked SQL text; here no SQL text is exposed.
+4. **Ordering tie-break**: rows with the same `date` are ordered by `created_at desc, id desc` (Go ordered by `date` only, tie order undefined).
+5. **Exact sums**: amounts are summed as exact `numeric` (Go summed `float64`); any difference is below one cent and can only improve on Go.
+6. **One statement-consistent snapshot** instead of "fetch rows, then loop in Go".
+7. **Authorization**: identity only from `auth.uid()`, no user parameter (a spoofed `p_user_id` is an undefined-function error, pgTAP-proven). Go also derived the user from the JWT, so there is no change for honest clients. The two RPCs read only accounts owned by the caller; no new table access is granted to the client.
+
+Product question (no decision needed unless you want it different): history keeps counting the caller's OWN household-context rows after the household is closed or the member is removed (Go parity). Restricting them to ACTIVE households would silently shrink past totals, so it was NOT done. Say so if you want it.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 20 files, 1414 tests pass (baseline before C8.a: 19 files, 1329). New file: `19_history.test.sql` (85). RED observed first: every catalog assertion failing against missing objects and `function public.fz_personal_history(integer, integer) does not exist`. Mutation checks on the GREEN suite (exclude_from_balance filter dropped; Bogota replaced with UTC) failed the expected assertions. Migration: apply, re-apply, down, down again, re-apply; suite green afterwards. Down file: `supabase/rollback/20250101000045_fz_history.down.sql` (drops the two functions; no data, table, policy or grant is involved).
+
+### Hints for C8.b (Dart `SupabaseHistoryRepository`, interface `HistoryRepository`)
+
+- `getPersonalHistory({month, year})` -> `rpc('fz_personal_history', params: {'p_month': month, 'p_year': year})` (omit nulls); `getYearlySummary({year})` -> `rpc('fz_yearly_summary', params: {'p_year': year})`. Both go through `supabaseCall`. Feed the result map to the existing `PersonalHistorySummary.fromJson` / `YearlySummary.fromJson` unchanged.
+- Failures: `FZ400` Validation, `FZ401` Unauthenticated (via `mapPostgrestError`). The Http impl wraps everything in a plain `Exception('Failed to fetch ...')`; the screen only shows the message.
+
+### Production apply (C8.c) - user runs, NOT applied by the agent
+
+File (one, idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000045_fz_history.sql`. Prerequisites already in production: 033 (`fz_transaction_to_json`), 027 (RLS, no table grants). Two functions are created; no table lock beyond a catalog lock on `pg_proc`.
+
+0. The intentional deltas above (1 to 7) must be ACCEPTED first. C8.c may proceed only after explicit authorization.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). 045 adds two functions and changes no data.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) the helper the RPCs depend on exists: expect 1 row, prosecdef f, immutable
+select proname, prosecdef, provolatile from pg_proc
+where pronamespace = 'public'::regnamespace and proname = 'fz_transaction_to_json';
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_personal_history', 'fz_yearly_summary');
+
+-- (c) the baseline fz_ function count before the apply: expect 55
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+
+-- (d) the transactions table keeps exactly one policy and no client write grants: expect 1 and 0
+select count(*) from pg_policies where tablename = 'finanzapp_transactions';
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_transactions'
+  and grantee in ('anon', 'authenticated') and privilege_type in ('INSERT', 'UPDATE');
+
+-- (e) BASELINE of the history figures per user, computed with the Go predicate and loop (independent of the new
+--     RPCs). Record this output; after the apply the RPCs must return the same numbers for the same user/period.
+--     Replace 2026 / 10 with the year / month you want to compare (current month recommended; also run for 9 and 5).
+select a.user_id,
+       coalesce(sum(t.amount) filter (where t.type = 'income'), 0) as total_income,
+       coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                        and not coalesce(t.exclude_from_balance, false)), 0) as total_expense,
+       coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                        and not coalesce(t.exclude_from_balance, false) and t.context = 'personal'), 0) as expense_personal,
+       coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                        and not coalesce(t.exclude_from_balance, false) and t.context = 'household'), 0) as expense_household,
+       coalesce(sum(t.amount) filter (where t.type = 'income'), 0)
+         + coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                            and not coalesce(t.exclude_from_balance, false)), 0)
+         + 2 * coalesce(sum(t.amount) filter (where t.type = 'transfer'), 0) as movements,
+       count(*) as count
+from public.finanzapp_transactions t
+join public.finanzapp_accounts a on a.id = t.account_id
+where extract(year from (t.date at time zone 'America/Bogota')) = 2026
+  and extract(month from (t.date at time zone 'America/Bogota')) = 10
+group by a.user_id order by a.user_id;
+
+-- same for the yearly summary (Go predicate: year only)
+select a.user_id,
+       coalesce(sum(t.amount) filter (where t.type = 'income'), 0) as total_income,
+       coalesce(sum(t.amount) filter (where t.type = 'income' and t.context = 'personal'), 0) as personal_income,
+       coalesce(sum(t.amount) filter (where t.type = 'income' and t.context = 'household'), 0) as household_income,
+       coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                        and not coalesce(t.exclude_from_balance, false)), 0) as total_expense,
+       coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                        and not coalesce(t.exclude_from_balance, false) and t.context = 'personal'), 0) as personal_expense,
+       coalesce(sum(t.amount) filter (where t.type = 'expense' and not coalesce(t.paid_with_credit_card, false)
+                                        and not coalesce(t.exclude_from_balance, false) and t.context = 'household'), 0) as household_expense
+from public.finanzapp_transactions t
+join public.finanzapp_accounts a on a.id = t.account_id
+where extract(year from (t.date at time zone 'America/Bogota')) = 2026
+group by a.user_id order by a.user_id;
+
+-- (f) the row volume the monthly RPC will serialize in one call (no pagination, as Go): info; expect well under a few thousand
+select a.user_id, date_trunc('month', t.date at time zone 'America/Bogota') as month, count(*) as rows_in_month
+from public.finanzapp_transactions t join public.finanzapp_accounts a on a.id = t.account_id
+group by 1, 2 order by rows_in_month desc limit 5;
+
+-- (g) nobody is holding or waiting for locks on the tables the functions read: expect 0 and 0
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_transactions', 'finanzapp_accounts') and not l.granted;
+select count(*) from pg_stat_activity where state like 'idle in transaction%' and datname = current_database();
+```
+
+3. Apply the file (Supabase MCP `execute_sql` / SQL Editor). If it times out, check the catalog before retrying (the file is idempotent).
+4. Verification (read-only):
+
+```sql
+-- the 2 new RPCs: secdef t / search_path "" / anon f / auth t
+select proname, pg_get_function_identity_arguments(oid) as args, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where pronamespace = 'public'::regnamespace and proname in ('fz_personal_history', 'fz_yearly_summary')
+order by proname;
+-- expect 2 rows: args "p_month integer DEFAULT NULL::integer, p_year integer DEFAULT NULL::integer" and
+-- "p_year integer DEFAULT NULL::integer", prosecdef t, proconfig {"search_path=\"\""}, anon_exec f, auth_exec t
+
+-- total fz_ functions: expect 57 (55 + 2); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- no table-level or write grants appeared; transactions still has exactly 1 policy: expect 0, 0, 1
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name = 'finanzapp_transactions'
+  and grantee in ('anon', 'authenticated') and privilege_type in ('INSERT', 'UPDATE');
+select count(*) from pg_policies where tablename = 'finanzapp_transactions';
+
+-- functional check as a real user (replace the uuid; rolls back, nothing is written): the figures must equal the
+-- baseline (e) for that user and period, including count and movements
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select (public.fz_personal_history(10, 2026)) - 'transactions' as personal_oct;   -- compare with baseline (e)
+select jsonb_array_length(public.fz_personal_history(10, 2026) -> 'transactions') as rows_oct;  -- equals count
+select public.fz_yearly_summary(2026);                                              -- compare with yearly baseline (e)
+select public.fz_personal_history() - 'transactions' as current_month_default;    -- the current Bogota month
+rollback;
+```
+
+5. Go keeps working (045 touches no table and no Go-called function): with the existing app build open the history screen and compare the current month and the year with the numbers above.
+6. C8.d smoke (after C8.b ships a build with `FZ_DS_HISTORY=supabase`): open the history screen for the current month, a previous month and the yearly summary; compare every figure with the Go build (same account, same period); check a month with a household expense (personal vs household split) and one with a transfer (movements counts it twice); move across the month edge if you have a transaction near 00:00 Bogota.
+7. Rollback if needed: apply `supabase/rollback/20250101000045_fz_history.down.sql`; flip `FZ_DS_HISTORY=http`. No data is touched.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
