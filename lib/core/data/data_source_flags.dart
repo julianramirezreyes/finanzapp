@@ -88,6 +88,7 @@ class DataSourceFlags {
     RepoKey.assets: DataSource.supabase,
     RepoKey.automation: DataSource.supabase,
     RepoKey.tax: DataSource.supabase,
+    RepoKey.history: DataSource.supabase,
   };
 
   final Map<RepoKey, DataSource> _byRepo;
