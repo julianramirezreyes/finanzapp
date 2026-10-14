@@ -2163,3 +2163,7 @@ Note: `supabase_migrations` history in production is EMPTY (the Go runner kept i
 - `SupabaseTaxRepository` (`getTaxStatus(year)` = `fz_tax_aggregates` + `evaluateTaxStatus`; `updateUvtValue` = `fz_set_user_uvt`; both through `supabaseCall`); selected with `FZ_DS_TAX=supabase`. Transport tests: `test/features/tax/supabase_tax_repository_test.dart`; shared contract (Http + Supabase): `test/contract/tax_contract_test.dart`; live suite (11 tests): `test_live/tax_live_test.dart`.
 - Live suite note: it leaves users and rows in the local database; `supabase db reset` before running pgTAP again (pgTAP 12 counts global rows and fails on a polluted database).
 - C7.d smoke with a `FZ_DS_TAX=supabase` build: open the tax screen for the current and previous year and compare every figure with the Go build; set a custom UVT and check thresholds, percentages and `should_declare` move together; set it back.
+
+### C9.e - household default flipped to supabase (2026-10-14)
+
+`DataSourceFlags._defaults` now has `household` on `supabase` (household + snapshots + periods). Every repository is on Supabase by default. Rollback is a rebuild with `--dart-define=FZ_DS_HOUSEHOLD=http` (the Http implementations are still in the tree until X1). `flutter test`: 951 pass, 5 skipped. C9.d was a one-account read-only smoke test plus a rolled-back SQL check of the write RPCs as the real user (settled period refuses update/delete/sync with FZ423, outsider gets FZ403, amount 0 gets FZ400); production data unchanged afterwards.

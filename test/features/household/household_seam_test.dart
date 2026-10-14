@@ -41,8 +41,13 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 }
 
 void main() {
-  test('default flags select the Http household implementations', () {
-    final container = _container();
+  test('FZ_DS_HOUSEHOLD=http selects the Http household implementations', () {
+    final container = _container(
+      flags: DataSourceFlags.resolve(
+        all: '',
+        byKey: {RepoKey.household: 'http'},
+      ),
+    );
     final HouseholdRepository household = container.read(
       householdRepositoryProvider,
     );
@@ -55,16 +60,10 @@ void main() {
     expect(period, isA<HttpPeriodRepository>());
   });
 
-  test('one supabase flag selects all three Supabase implementations', () {
+  test('default flags select all three Supabase implementations', () {
     final container = ProviderContainer(
       overrides: [
         supabaseClientProvider.overrideWithValue(FakeSupabaseHttp().client),
-        dataSourceFlagsProvider.overrideWithValue(
-          DataSourceFlags.resolve(
-            all: '',
-            byKey: {RepoKey.household: 'supabase'},
-          ),
-        ),
       ],
     );
     addTearDown(container.dispose);

@@ -13,6 +13,7 @@ const _supabaseDefaults = {
   RepoKey.automation,
   RepoKey.tax,
   RepoKey.history,
+  RepoKey.household,
 };
 
 void main() {
@@ -32,7 +33,7 @@ void main() {
 
   group('DataSourceFlags.resolve', () {
     test(
-      'defaults user, accounts, transactions, budgets, vault, assets, automation, tax and history to supabase; household to http',
+      'defaults user, accounts, transactions, budgets, vault, assets, automation, tax, history and household to supabase',
       () {
         final flags = DataSourceFlags.resolve(all: '', byKey: const {});
         for (final key in _supabaseDefaults) {
@@ -45,6 +46,15 @@ void main() {
         }
       },
     );
+
+    test('FZ_DS_HOUSEHOLD=http still overrides the supabase default', () {
+      final flags = DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.household: 'http'},
+      );
+      expect(flags.of(RepoKey.household), DataSource.http);
+      expect(flags.of(RepoKey.history), DataSource.supabase);
+    });
 
     test('FZ_DS_HISTORY=http still overrides the supabase default', () {
       final flags = DataSourceFlags.resolve(
@@ -176,7 +186,7 @@ void main() {
           RepoKey.tax: 'nonsense',
         },
       );
-      expect(flags.of(RepoKey.household), DataSource.http);
+      expect(flags.of(RepoKey.household), DataSource.supabase);
       expect(flags.of(RepoKey.history), DataSource.supabase);
       expect(flags.of(RepoKey.tax), DataSource.supabase);
     });
@@ -193,7 +203,7 @@ void main() {
 
   group('dataSourceFlagsProvider', () {
     test(
-      'defaults user, accounts, transactions, budgets, vault, assets, automation, tax and history to supabase; household to http',
+      'defaults user, accounts, transactions, budgets, vault, assets, automation, tax, history and household to supabase',
       () {
         final container = ProviderContainer();
         addTearDown(container.dispose);
