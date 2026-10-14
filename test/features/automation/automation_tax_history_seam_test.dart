@@ -7,6 +7,7 @@ import 'package:finanzapp_v2/features/automation/data/http_automation_repository
 import 'package:finanzapp_v2/features/automation/data/supabase_automation_repository.dart';
 import 'package:finanzapp_v2/features/history/data/history_repository.dart';
 import 'package:finanzapp_v2/features/history/data/http_history_repository.dart';
+import 'package:finanzapp_v2/features/history/data/supabase_history_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/http_tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/supabase_tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/tax_repository.dart';
@@ -85,7 +86,7 @@ void main() {
     );
   });
 
-  test('tax supabase flag selects Supabase; history stays guarded', () {
+  test('supabase flag selects Supabase for tax and history', () {
     DataSourceFlags only(RepoKey key) =>
         DataSourceFlags.resolve(all: '', byKey: {key: 'supabase'});
 
@@ -94,8 +95,8 @@ void main() {
 
     final history = _container(flags: only(RepoKey.history));
     expect(
-      () => history.read(historyRepositoryProvider),
-      throwsA(isA<UnimplementedError>()),
+      history.read(historyRepositoryProvider),
+      isA<SupabaseHistoryRepository>(),
     );
   });
 
