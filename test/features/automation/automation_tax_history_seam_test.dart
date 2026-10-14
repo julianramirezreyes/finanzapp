@@ -41,7 +41,7 @@ ProviderContainer _container({DataSourceFlags? flags}) {
 
 void main() {
   test(
-    'default flags select Supabase for automation, Http for tax and history',
+    'default flags select Supabase for automation and tax, Http for history',
     () {
       final container = _container();
       final AutomationRepository automation = container.read(
@@ -52,7 +52,7 @@ void main() {
         historyRepositoryProvider,
       );
       expect(automation, isA<SupabaseAutomationRepository>());
-      expect(tax, isA<HttpTaxRepository>());
+      expect(tax, isA<SupabaseTaxRepository>());
       expect(history, isA<HttpHistoryRepository>());
     },
   );
@@ -68,7 +68,21 @@ void main() {
       container.read(automationRepositoryProvider),
       isA<HttpAutomationRepository>(),
     );
+    expect(container.read(taxRepositoryProvider), isA<SupabaseTaxRepository>());
+  });
+
+  test('FZ_DS_TAX=http selects the Http implementation', () {
+    final container = _container(
+      flags: DataSourceFlags.resolve(
+        all: '',
+        byKey: const {RepoKey.tax: 'http'},
+      ),
+    );
     expect(container.read(taxRepositoryProvider), isA<HttpTaxRepository>());
+    expect(
+      container.read(automationRepositoryProvider),
+      isA<SupabaseAutomationRepository>(),
+    );
   });
 
   test('tax supabase flag selects Supabase; history stays guarded', () {
