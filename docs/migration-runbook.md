@@ -1702,7 +1702,9 @@ Down files: `supabase/rollback/20250101000049_fz_settlements.down.sql` then `...
 - The snapshot is read AS IT IS. Go never synced it nor checked its freshness when settling, so: a period with no snapshot settles at zero (balanced, proportion 0.5, frozen row of zeros); a stale snapshot settles on its stale numbers. This slice does NOT use `sync_household_snapshot` (slice 4); the UI/user flow (sync, then settle) stays as it was.
 - A settled period with no frozen row (legacy) reads as a live preview and can be reopened (the delete is a no-op).
 
-### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C9.c
+### Intentional deltas vs the Go API - all eleven ACCEPTED by the user on 2026-10-13 (C9.c may proceed once all slices are in)
+
+The user accepted all eleven deltas of slices 2 and 3 on 2026-10-13: idempotent create returning the existing row, year 1900..2200 / month 1..12 validation, household row `FOR SHARE` on create, FZ codes with Spanish messages (same FZ403 for a stranger and a nonexistent household), a locked period is neither settled nor reopened (FZ423), concurrent toggles serialize, EXACT `numeric` arithmetic instead of `float64` (the half-cent tie difference vs Go was explicitly accepted), uniform FZ403 for non-member / wrong household / pending / closed / removed / nonexistent period, RPCs take only the period id, the response omits Go's always-zero `id` and `created_at`, and active members can SELECT periods and settlements directly.
 
 Slice 2 (periods):
 
@@ -1729,7 +1731,7 @@ Slice 3 (settlement):
 
 Files, in this order, both idempotent with `lock_timeout = 5s` (apply them together with, or after, the slice 1 files 046 and 047; 048 needs 029 and 047, 049 needs 048): (1) `supabase/migrations/20250101000048_fz_periods.sql`, (2) `supabase/migrations/20250101000049_fz_settlements.sql`. They take brief table-level locks for `CREATE POLICY` / `GRANT` on `finanzapp_periods` and `finanzapp_settlements` (small tables) and fail fast after 5s. No data is written. The Go API is unaffected (it uses a role that bypasses RLS; the new policies and grants are for `authenticated`).
 
-0. The deltas 1-11 above need the user's explicit acceptance, and C9.c itself the explicit go-ahead.
+0. The deltas 1-11 above are ACCEPTED (user, 2026-10-13). C9.c itself needs the user's explicit go-ahead; apply these two files together with the whole C9.c plan below (046 to 052, in order).
 1. Backup first (T0.7 procedure, new dated folder). Nothing here changes data.
 2. Pre-checks (all read-only):
 
@@ -1855,6 +1857,231 @@ rollback;
 5. Go keeps working (048 and 049 add policies and grants for `authenticated`, which Go does not use, and functions): with the existing app build open the periods / settlement screen (preview of an open period, frozen numbers of a settled one) and confirm it loads as before; do NOT settle / reopen in production just to test (a rolled-back transaction above is the safe check).
 6. C9.d (two-account E2E) is a later step, after C9.b and the remaining C9.a slices: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close.
 7. Rollback if needed: apply `supabase/rollback/20250101000049_fz_settlements.down.sql`, then `supabase/rollback/20250101000048_fz_periods.down.sql`. No data is touched (frozen rows and period statuses stay); `FZ_DS_HOUSEHOLD` is still `http`.
+
+## fz_snapshots, fz_household_items and the household policy matrix (20250101000050, 20250101000051, 20250101000052, C9.a slices 4 and 5) - local only until C9.c
+
+Local only. Slice 4 (snapshots) and slice 5 (remaining policies/grants review) of C9.a; with them the SQL side of C9.a is complete locally. Ports `household_snapshot_service.go` + `period_guard.go` + `household_snapshot_handler.go` (`POST /households/{h}/sync`, `POST /households/{h}/clear`, `GET /households/{h}/snapshot`, `PUT/DELETE /household-items/{id}`) and the legacy SQL function `sync_household_snapshot` (migration 015, UNCHANGED). No Dart repository exists yet (C9.b); `FZ_DS_HOUSEHOLD` stays `http`.
+
+| File | Content |
+|---|---|
+| `20250101000050_fz_snapshot_legacy_search_path.sql` | Metadata only: `alter function sync_household_snapshot(uuid,int,int) set search_path = public, extensions, pg_temp`, guarded with `to_regprocedure`. Body untouched (pgTAP asserts `md5(prosrc) = 388e93a827bdfa84c3def38485133f5c`), still SECURITY INVOKER, EXECUTE still revoked from every API role. No time zone is pinned on the legacy function itself. |
+| `20250101000051_fz_snapshots.sql` | SELECT policies `fz_household_snapshots_select` (`fz_is_active_member(household_id)`) and `fz_household_items_select` (active member of the snapshot's household) + column-level SELECT on all 11 columns of each table; NO client INSERT/UPDATE/DELETE. RPCs (SECURITY DEFINER, `search_path = ''`, caller only from `auth.uid()`, EXECUTE `authenticated` only): `fz_sync_household_snapshot(p_household_id, p_year, p_month) -> uuid`, `fz_clear_household_snapshot(p_household_id, p_year, p_month) -> void`, `fz_get_household_snapshot(p_household_id, p_year, p_month) -> jsonb`. Internal `fz_snapshot_assert_open` and `fz_household_snapshot_json` (EXECUTE revoked from every API role). |
+| `20250101000052_fz_household_items.sql` | RPCs (same discipline): `fz_update_household_item(p_item_id, p_amount, p_description, p_is_excluded) -> void`, `fz_delete_household_item(p_item_id) -> void`. No table change. |
+
+Down files: `supabase/rollback/20250101000052_fz_household_items.down.sql`, then `..._051_fz_snapshots.down.sql`, then `..._050_fz_snapshot_legacy_search_path.down.sql` (newest first). Data is never touched by any of them.
+
+### Slice 5 result: nothing was missing
+
+The review of every client-reachable surface of the six household tables against the production audit (2026-10-13) found exactly the intended state, so slice 5 adds NO migration, only the catalog guard `supabase/tests/27_household_policy_matrix.test.sql` (52 asserts): RLS enabled and NOT forced on all six tables (Go's owner role keeps bypassing it, D7); no table-level grants for anon / authenticated / PUBLIC; exactly one permissive SELECT policy for `authenticated` per table (`fz_households_select_party`, `fz_periods_select`, `fz_settlements_select`, `fz_household_snapshots_select`, `fz_household_items_select`) and none on `finanzapp_transaction_audit_log`; exactly the intended column-level SELECT grants (households 6, periods 8, settlements 18, snapshots 11, items 11, audit log 0); no INSERT/UPDATE/REFERENCES column privilege and no DELETE/TRUNCATE/TRIGGER for any client role; the 15 household RPCs authenticated-only, SECURITY DEFINER with an empty search_path and no identity parameter; the 7 internal helpers and the 2 legacy functions (`sync_household_snapshot`, `check_single_active_household`) executable by nobody; behavior for an active member, the partner, another household, an outsider, a pending invitee (sees only the household row) and a closed-household party (sees only the household row, policy 047); anon denied everywhere. The guard fails if a later migration widens any of this (mutation-checked with 8 mutants: anon grant, UPDATE column grant, extra PUBLIC policy, RLS disabled, legacy function granted, audit-log column grant, a missing column grant, FORCE RLS).
+
+**Reported, NOT changed: duplicate unique index.** `finanzapp_household_snapshots` has the constraint-backed index `finanzapp_household_snapshots_household_id_year_month_key` AND the plain unique index `idx_finanzapp_household_snapshots_household_year_month` on the same `(household_id, year, month)` (production has both, created by 015 on top of the table's original constraint). The second one is redundant write overhead on a tiny table, not a risk: dropping it is safe (`ON CONFLICT (household_id, year, month)` in the legacy function infers either index, the constraint stays) but the task for this slice was to report it, so it was NOT dropped. Optional cleanup for a later migration: `drop index if exists public.idx_finanzapp_household_snapshots_household_year_month;`.
+
+### Response shapes (input for C9.b)
+
+- `fz_sync_household_snapshot` -> the snapshot id as a JSON string (Go: `{"id": "..."}`). `fz_clear_household_snapshot`, `fz_update_household_item`, `fz_delete_household_item` -> void (HTTP 200/204 without a body; Go: empty 200).
+- `fz_get_household_snapshot(household, year, month)` -> `{"snapshot": {id, household_id, year, month, status, total_income_a, total_income_b, total_expenses, balance, created_at, updated_at}, "items": [{id, snapshot_id, original_transaction_id, user_id, amount, type, description, category, date, is_excluded, created_at}]}`; items newest first (`date desc`, then `created_at desc, id desc`); `items` is `[]` for an empty snapshot; timestamps are ISO UTC (`2026-05-31T23:59:59.000000Z`, parsed by `DateTime.parse`); amounts are JSON numerics (the Dart models read them as `num`); `description`, `category`, `user_id`, `original_transaction_id` can be JSON null. This is exactly what `HouseholdSnapshot.fromJson` / `HouseholdItem.fromJson` read.
+- Errors (`mapPostgrestError`): `FZ401` no session; `FZ400` year/month out of range or an item amount that is null, <= 0 or beyond `numeric(15,2)`; `FZ403` not an active member of the (item's) household, including nonexistent ids, pending / closed households and removed members; `FZ404` get/clear of a month without a snapshot (get -> `NotFoundFailure`, which the interface documents for "no snapshot yet"); `FZ423` sync / clear / update / delete on a settled or locked period (maps to `PeriodClosedFailure`, as the Http impl does for HTTP 409). All messages are Spanish.
+- The Dart repository must call the RPCs with the household id for sync / clear / get (the routes carried it) and with ONLY the item id for update / delete.
+
+### Go semantics ported (verbatim in behavior)
+
+- Sync: caller is an ACTIVE member; the period with the same natural key `(household_id, year, month)` must not be `settled`/`locked` (no period at all is allowed); then the UNCHANGED legacy function runs: upsert of the snapshot (`updated_at` bumped), insert of the items not copied yet (type income/expense only; household transactions OR incomes of either member of any context; category = the budget's category when the transaction has a budget), totals recomputed over the NON-excluded items (`total_income_a/b` per member, `total_expenses`, `balance = incomes - expenses`). Existing items are never updated: edited amounts and exclusions survive a re-sync; an item deleted by hand is copied AGAIN by the next sync (its transaction still exists); excluded items are not duplicated. Sync does not create a period and never changes any status.
+- Clear: same membership and period guard; the snapshot must exist; its items are deleted, its totals are zeroed and its status goes back to `open` (even if it was `locked`/`settled`: the guard looks at the PERIOD, never at the snapshot status).
+- Get: ACTIVE member; reading is never guarded by the period.
+- Update item: the amount must be `> 0` (checked FIRST, before any lookup, so even an outsider gets the validation error); ANY active member of the item's household may edit ANY item of it (item -> snapshot -> household; there is no per-owner rule in Go); amount, description and `is_excluded` are overwritten and nothing else changes; a null description is stored as `''` and a null flag as `false` (Go decoded missing fields to zero values). Delete item: same membership and period guard, hard delete.
+- Neither update nor delete recomputes the snapshot totals; the next sync does (the settlement of 049 reads the items directly, so a settle after an edit uses the edited numbers; pgTAP-proven).
+- Settlement interaction (pgTAP-proven): sync after settle is `FZ423`; reopen allows it again; settle after a sync uses the synced numbers (3,000 / 1,000 incomes with 400 / 600 expenses -> due 350, proportion 0.75).
+
+### THE TIME ZONE QUIRK - kept as Go parity (decision recorded here for the user)
+
+`sync_household_snapshot` builds its month window with `make_timestamptz(year, month, 1, 0, 0, 0)` in the SESSION time zone and ends it ONE SECOND before the next month (`BETWEEN start AND start + 1 month - 1 second`). Production sessions run in UTC (the audit found no time zone override; the local stack is UTC too), so the app has always synced the UTC month, NOT the America/Bogota month, and a transaction in the last second of the month (23:59:59.xxx after the whole second) is never copied. The wrapper `fz_sync_household_snapshot` pins `TimeZone = 'UTC'` (function-level `SET`, like 042), so it never depends on the caller's session and reproduces the previous behavior exactly (pgTAP: a Bogota session still gets the UTC window; the first instant of June UTC belongs to June). The spec has no snapshot-specific time rule (RPC-10 says nothing about the window; RPC-14 is the general "month/period boundaries in Bogota" rule), so per the standing rule (exact parity unless the spec says otherwise) the quirk was kept, NOT fixed, and no conflict was declared. Visible consequence to be aware of: periods and transactions use Bogota months, so a household transaction between 19:00 and 24:00 Bogota on the last day of a month sits in that month's PERIOD but in the NEXT month's snapshot window. Fixing it needs a new function with a Bogota window and a product decision on how existing snapshots are re-synced; it is NOT part of this change.
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C9.c (slice 4)
+
+12. **Validation.** Year 1900..2200 and month 1..12 on sync, clear and get, else `FZ400` (Go: zeros rejected only on get / clear, sync sent anything to SQL and answered 500 for month 13). Item amounts beyond `numeric(15,2)` are `FZ400` (Go: 500). The `> 0` amount rule is Go's own and is kept.
+13. **Clear of a month without a snapshot raises `FZ404`** (Go: 500 "sql: no rows"). Get without a snapshot is `FZ404` too (Go: 404 for ANY error, including real 500s); the Dart side maps it to the documented "no snapshot yet" `NotFoundFailure`.
+14. **Locking.** Household row `FOR SHARE`, then the period row `FOR SHARE`, then snapshot / item rows `FOR UPDATE`, always in that order; the settlement toggle (049) takes household `FOR SHARE` then period `FOR UPDATE` and never locks items, so there is no cycle. A sync / edit waits for a running settle (then answers `FZ423`), a settle waits for a running sync / edit (then settles the new numbers). When no period existed at the start, sync re-checks after writing, so a period created and settled in between aborts the sync. Go checked the status and wrote without locks. Real two-session checks and a 150-operation 6-session soak (sync / clear / get / update / delete / toggle at random): no deadlock, only expected `FZ423` / `FZ403`.
+15. **Uniform denial and error vocabulary.** Non-member, other household, pending, closed, removed, deleted and nonexistent household / item all answer the same `FZ403` ("No tienes acceso a este hogar" / "No tienes acceso a este elemento"); stable FZ codes with Spanish messages instead of Go's plain-text bodies.
+16. **Atomicity.** Sync and clear are single transactions (a failing item insert / delete leaves no snapshot row and no partial totals; pgTAP-proven). In Go, sync was already one SQL function but clear opened its own transaction; no behavior change beyond the extra guards.
+17. **Item ordering and timestamps.** Items newest first with deterministic ties (`created_at`, `id`) and ISO-UTC timestamps (Go: `ORDER BY date DESC` with undefined ties, RFC3339).
+18. **Policy visibility.** The client can now read `finanzapp_household_snapshots` and `finanzapp_household_items` directly (active members of the household only). Go exposed no such path.
+
+Not deltas (Go quirks kept on purpose, flagged for the product owner): (a) edits and deletes leave the snapshot totals stale until the next sync, and a deleted item comes back on the next sync; (b) any active member can edit or delete the PARTNER's items, including their income (which changes the proportional split) - Go never had a per-owner rule, so spec RLS-3's "member edits others' item where Go required ownership" does not apply; an owner-only rule would be a new product rule; (c) the guard is the period status, never the snapshot status; (d) the UTC window quirk above.
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 28 files, 2029 tests pass (baseline for these slices: 24 files, 1741). New files: `24_snapshot_search_path.test.sql` (8), `25_snapshots.test.sql` (148), `26_household_items.test.sql` (80), `27_household_policy_matrix.test.sql` (52). RED observed first: 24 -> 4 of 8 failing (`have: NULL` proconfig; 42P01 from an empty search_path; snapshot not created); 25 -> fixtures loaded, catalog / policy / grant assertions failing and the script aborting at the first call to the missing `fz_sync_household_snapshot`; 26 -> every call failing with `function public.fz_update_household_item(...) does not exist`; 27 is a guard over existing state, so its evidence is the mutation checks (8 mutants, each failing the expected assertions). Mutation checks on the GREEN suites: snapshots (sync guard removed from both places -> 6 failures, clear status kept, clear delete removed, time zone pin changed to Bogota -> 20+ failures, get membership removed, guard only on settled, ordering ascending) and items (period guard removed, amount `>= 0`, member check removed, pending accepted, null description kept, extra column written) each failed the expected assertions. The second period check inside sync is only observable under concurrency (a single session cannot create and settle a period mid-call), so it was verified with the real two-session test instead. Migrations: apply, re-apply, down x2, chain down (052, 051, 050) and up again OK. Real concurrency: toggle holding the period lock while a sync waited -> `FZ423`, no snapshot created; a sync holding its lock while a toggle waited -> the toggle settled the synced numbers; the same for an item edit; soak OK (no deadlock).
+
+## C9.c - combined production apply plan for C9.a (046 to 052) - user runs, NOT applied by the agent
+
+Prerequisite state in production: migrations through 045 applied (prod fz_ function count 57). Seven files, in THIS order, all idempotent, each with `lock_timeout = 5s`:
+
+| # | File | Needs | Locks (brief) |
+|---|---|---|---|
+| 1 | `supabase/migrations/20250101000046_fz_household_legacy_search_path.sql` | 028 | `ALTER FUNCTION` on `check_single_active_household` |
+| 2 | `supabase/migrations/20250101000047_fz_households.sql` | 029, 046 | policy / grants on `finanzapp_households` |
+| 3 | `supabase/migrations/20250101000048_fz_periods.sql` | 029, 047 | policy / grants on `finanzapp_periods` |
+| 4 | `supabase/migrations/20250101000049_fz_settlements.sql` | 048 | policy / grants on `finanzapp_settlements` |
+| 5 | `supabase/migrations/20250101000050_fz_snapshot_legacy_search_path.sql` | 015 | `ALTER FUNCTION` on `sync_household_snapshot` |
+| 6 | `supabase/migrations/20250101000051_fz_snapshots.sql` | 047, 048, 050 | policies / grants on snapshots and items |
+| 7 | `supabase/migrations/20250101000052_fz_household_items.sql` | 051 | none (functions only) |
+
+No data is written by any of them. The Go API is unaffected: it uses a role that bypasses RLS, the new policies and grants are for `authenticated`, and the two legacy functions only gain a `search_path` setting (bodies unchanged). Deltas: slice 1 (1-8, decisions A-C) and slices 2-3 (1-11) are ACCEPTED (user, 2026-10-13); the slice 4 deltas (12-18) need the user's acceptance first. C9.c itself needs the user's explicit go-ahead. Do NOT apply anything until then.
+
+1. Backup first (T0.7 procedure, new dated folder, verify the dump is non-empty and lists 19 tables). Nothing here changes data.
+2. Pre-checks (all read-only; save the output):
+
+```sql
+-- (a) prerequisites: expect fz_is_active_member, fz_is_household_party, fz_tx_period_for, check_period_locked,
+--     check_single_active_household, sync_household_snapshot (6 rows). The two legacy functions must still be INVOKER with
+--     NO proconfig and the original bodies (comment-stripped md5 values are in the audit fn_md5.tsv if the raw md5 differs):
+--     sync_household_snapshot 388e93a827bdfa84c3def38485133f5c, check_single_active_household d7c58306...
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5 from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('fz_is_active_member', 'fz_is_household_party', 'fz_tx_period_for', 'check_period_locked',
+                  'check_single_active_household', 'sync_household_snapshot') order by proname;
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace and proname in (
+  'fz_household_json', 'fz_get_my_household', 'fz_request_household', 'fz_accept_household', 'fz_invite_household_member',
+  'fz_remove_household_member', 'fz_close_household', 'fz_list_periods', 'fz_create_period', 'fz_period_json',
+  'fz_toggle_settlement', 'fz_get_settlement', 'fz_settlement_compute', 'fz_settlement_row_json',
+  'fz_sync_household_snapshot', 'fz_clear_household_snapshot', 'fz_get_household_snapshot', 'fz_snapshot_assert_open',
+  'fz_household_snapshot_json', 'fz_update_household_item', 'fz_delete_household_item');
+
+-- (c) baseline fz_ function count: expect 57 before; 78 after all seven files (+7 slice 1, +7 slices 2-3, +7 slices 4)
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+
+-- (d) RLS on and ZERO policies / grants for API roles on the six tables today:
+--     expect six rows with relrowsecurity t, no policy rows, no grant rows
+select relname, relrowsecurity, relforcerowsecurity from pg_class
+where oid in ('public.finanzapp_households'::regclass, 'public.finanzapp_periods'::regclass, 'public.finanzapp_settlements'::regclass,
+              'public.finanzapp_household_snapshots'::regclass, 'public.finanzapp_household_items'::regclass,
+              'public.finanzapp_transaction_audit_log'::regclass) order by relname;
+select tablename, policyname from pg_policies
+where tablename in ('finanzapp_households', 'finanzapp_periods', 'finanzapp_settlements', 'finanzapp_household_snapshots',
+                    'finanzapp_household_items', 'finanzapp_transaction_audit_log');
+select table_name, grantee, count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_households', 'finanzapp_periods', 'finanzapp_settlements',
+      'finanzapp_household_snapshots', 'finanzapp_household_items', 'finanzapp_transaction_audit_log')
+  and grantee in ('anon', 'authenticated', 'PUBLIC') group by 1, 2;
+
+-- (e) BASELINES (record them; after the apply the same queries must return identical numbers - nothing writes data)
+select status, count(*) as households, count(*) filter (where user_b_id is null) as without_partner from public.finanzapp_households group by 1 order by 1;
+select status, count(*) as periods, min(year * 100 + month) as first_ym, max(year * 100 + month) as last_ym from public.finanzapp_periods group by 1 order by 1;
+select status, count(*) as settlements, sum(amount_due) as total_amount_due from public.finanzapp_settlements group by 1 order by 1;
+select status, count(*) as snapshots, min(year * 100 + month) as first_ym, max(year * 100 + month) as last_ym,
+       sum(total_expenses) as sum_expenses from public.finanzapp_household_snapshots group by 1 order by 1;
+select s.status as snapshot_status, i.type, i.is_excluded, count(*) as items, sum(i.amount) as total
+from public.finanzapp_household_items i join public.finanzapp_household_snapshots s on s.id = i.snapshot_id group by 1, 2, 3 order by 1, 2, 3;
+select count(*) as total_items, count(*) filter (where original_transaction_id is null) as manual_items from public.finanzapp_household_items;
+
+-- (f) data shapes the new rules treat specially (info; record them)
+-- snapshots outside 1900..2200 / 1..12 (the RPCs reject those inputs; existing rows stay readable only through direct SELECT): expect 0
+select id, household_id, year, month from public.finanzapp_household_snapshots where month not between 1 and 12 or year not between 1900 and 2200;
+-- items with amount <= 0 (an edit requires > 0, so these can be read but only re-saved with a positive amount): expect 0
+select count(*) as nonpositive_items from public.finanzapp_household_items where amount <= 0;
+-- snapshots whose period (natural key) is settled or locked: sync / clear / edit / delete are denied for them (FZ423)
+select p.status as period_status, count(*) as snapshots from public.finanzapp_household_snapshots hs
+join public.finanzapp_periods p on p.household_id = hs.household_id and p.year = hs.year and p.month = hs.month group by 1 order by 1;
+-- snapshots with a non-open own status (Go only sets 'open'; clear resets to 'open'): expect only 'open'
+select status, count(*) from public.finanzapp_household_snapshots group by 1;
+-- duplicate unique index on the snapshot natural key (reported, not dropped): expect 2 rows (constraint index + legacy index)
+select indexname from pg_indexes where tablename = 'finanzapp_household_snapshots' and indexdef like '%(household_id, year, month)%';
+
+-- (g) TIME ZONE of the sessions the Go API uses: expect no timezone override (the quirk the wrapper reproduces is UTC)
+show timezone;
+select r.rolname, d.setconfig from pg_db_role_setting d left join pg_roles r on r.oid = d.setrole where d.setconfig::text ilike '%timezone%';
+select rolname, rolconfig from pg_roles where rolconfig::text ilike '%timezone%';
+
+-- (h) LOCK WAITERS: nobody holds or waits for locks on the household tables, no idle-in-transaction sessions.
+--     Expect 0 and 0 (re-run right before applying).
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_households', 'finanzapp_periods', 'finanzapp_settlements', 'finanzapp_household_snapshots',
+                    'finanzapp_household_items') and not l.granted;
+select count(*) from pg_stat_activity
+where state like 'idle in transaction%' and datname = current_database() and now() - state_change > interval '10 seconds';
+```
+
+3. Apply the seven files in the order of the table (Supabase MCP `execute_sql` / SQL Editor, one at a time; record the result of each). If one times out (5s lock timeout), check the catalog before retrying (idempotent).
+4. Verification (read-only; after file 7):
+
+```sql
+-- total fz_ functions: expect 78; no PUBLIC execute on any fz_ function: expect 0; every SECURITY DEFINER fz_ function
+-- pins search_path to empty: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- the 15 household RPCs: secdef t / search_path "" / anon f / auth t (the sync wrapper also has TimeZone=UTC);
+-- the 7 internal helpers: secdef f / anon f / auth f
+select proname, pg_get_function_identity_arguments(oid) as args, prosecdef, proconfig,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where pronamespace = 'public'::regnamespace and proname in (
+  'fz_get_my_household', 'fz_request_household', 'fz_accept_household', 'fz_invite_household_member', 'fz_remove_household_member',
+  'fz_close_household', 'fz_list_periods', 'fz_create_period', 'fz_toggle_settlement', 'fz_get_settlement',
+  'fz_sync_household_snapshot', 'fz_clear_household_snapshot', 'fz_get_household_snapshot', 'fz_update_household_item',
+  'fz_delete_household_item', 'fz_household_json', 'fz_period_json', 'fz_settlement_compute', 'fz_settlement_row_json',
+  'fz_snapshot_assert_open', 'fz_household_snapshot_json') order by proname;
+
+-- the two legacy functions: pinned search_path {search_path=public, extensions, pg_temp}, SAME body md5 as in pre-check (a),
+-- still INVOKER, not executable by anon / authenticated
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5, has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where pronamespace = 'public'::regnamespace and proname in ('check_single_active_household', 'sync_household_snapshot') order by 1;
+
+-- FULL HOUSEHOLD POLICY / GRANT MATRIX. Expect exactly:
+--   households 1 policy / 6 cols, periods 1 / 8, settlements 1 / 18, household_snapshots 1 / 11, household_items 1 / 11,
+--   transaction_audit_log 0 / 0; RLS t and force f on all six
+select c.relname, c.relrowsecurity as rls, c.relforcerowsecurity as forced,
+       (select count(*) from pg_policies p where p.tablename = c.relname) as policies,
+       (select count(*) from information_schema.column_privileges cp where cp.table_schema = 'public' and cp.table_name = c.relname
+          and cp.grantee = 'authenticated' and cp.privilege_type = 'SELECT') as select_cols,
+       (select string_agg(p.policyname || ':' || p.cmd || ':' || p.roles::text, ', ') from pg_policies p where p.tablename = c.relname) as policy_detail
+from pg_class c where c.oid in ('public.finanzapp_households'::regclass, 'public.finanzapp_periods'::regclass,
+  'public.finanzapp_settlements'::regclass, 'public.finanzapp_household_snapshots'::regclass,
+  'public.finanzapp_household_items'::regclass, 'public.finanzapp_transaction_audit_log'::regclass) order by c.relname;
+-- no table-level grants, no INSERT / UPDATE / REFERENCES column privilege for API roles, nothing at all for anon on these six:
+-- expect 0, 0, 0
+select count(*) from information_schema.role_table_grants
+where table_name in ('finanzapp_households', 'finanzapp_periods', 'finanzapp_settlements', 'finanzapp_household_snapshots',
+                     'finanzapp_household_items', 'finanzapp_transaction_audit_log') and grantee in ('anon', 'authenticated');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_households', 'finanzapp_periods', 'finanzapp_settlements',
+      'finanzapp_household_snapshots', 'finanzapp_household_items', 'finanzapp_transaction_audit_log')
+  and grantee in ('anon', 'authenticated', 'PUBLIC') and privilege_type in ('INSERT', 'UPDATE', 'REFERENCES');
+select count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_households', 'finanzapp_periods', 'finanzapp_settlements',
+      'finanzapp_household_snapshots', 'finanzapp_household_items', 'finanzapp_transaction_audit_log') and grantee in ('anon', 'PUBLIC');
+
+-- no other table changed: still no table-level grants anywhere and RLS on everywhere: expect 0 and 0
+select count(*) from information_schema.role_table_grants where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- the baselines (e) and data shapes (f) are unchanged (the apply writes no data)
+
+-- functional check as a real household member (replace the uuids; EVERYTHING rolls back, nothing is written):
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select public.fz_get_my_household();                                         -- same household and members as the Go app shows
+select public.fz_list_periods('<your-household-uuid>');                      -- same periods, newest first
+select public.fz_get_household_snapshot('<your-household-uuid>', <year>, <month>);   -- same snapshot and items as the Go app
+select * from public.finanzapp_household_snapshots;                          -- only your household's snapshots
+select public.fz_get_settlement('<a-settled-period-uuid>');                  -- the FROZEN numbers
+-- optional, still inside the transaction (the rollback undoes it): re-sync an OPEN month and compare the totals with Go's
+-- select public.fz_sync_household_snapshot('<your-household-uuid>', <year>, <month>);
+rollback;
+-- as a second, UNRELATED user: fz_get_household_snapshot(<your household>, ...) raises FZ403 and every select returns 0 rows
+```
+
+5. Go keeps working: with the existing app build open the household screen (members, periods, snapshot, settlement preview) and confirm it loads as before; do NOT sync / clear / edit / settle in production just to test (the rolled-back transaction above is the safe check). The sync / settle / reopen / remove / close flow is exercised end to end in C9.d with two real accounts.
+6. C9.d (two-account E2E) is a later step, after C9.b: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close; the removed member's open session must get empty/forbidden.
+7. Rollback if needed (newest first, after a backup; no data is touched): `supabase/rollback/20250101000052_fz_household_items.down.sql`, `..._051_fz_snapshots.down.sql`, `..._050_fz_snapshot_legacy_search_path.down.sql`, `..._049_fz_settlements.down.sql`, `..._048_fz_periods.down.sql`, `..._047_fz_households.down.sql`, `..._046_fz_household_legacy_search_path.down.sql`. `FZ_DS_HOUSEHOLD` is still `http`.
 
 ## T0.7 Production backup (2026-10-12)
 
