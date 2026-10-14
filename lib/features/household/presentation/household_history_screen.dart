@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/features/auth/data/user_repository.dart';
@@ -1427,7 +1428,7 @@ class _HouseholdHistoryScreenState
                       color: AppColors.expense,
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    if (e.toString().contains('404'))
+                    if (e is NotFoundFailure || e.toString().contains('404'))
                       Column(
                         children: [
                           const Text("Este mes no ha sido iniciado."),

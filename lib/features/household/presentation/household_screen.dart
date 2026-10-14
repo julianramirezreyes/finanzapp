@@ -178,6 +178,14 @@ class _HouseholdScreenState extends ConsumerState<HouseholdScreen> {
     dynamic household,
     bool isDark,
   ) {
+    // Only the invitee (user_b) may accept: the requester waits. While the
+    // user is not known (loading or failed) nobody is offered the button.
+    final currentUserId = ref
+        .watch(householdCurrentUserIdProvider)
+        .asData
+        ?.value;
+    final isInvitee =
+        currentUserId != null && currentUserId == household.userBId;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -218,18 +226,22 @@ class _HouseholdScreenState extends ConsumerState<HouseholdScreen> {
                 ),
               ),
               child: Text(
-                'Esperando confirmación.\nSi enviaste la invitación, espera a que la acepten.\nSi te invitaron a ti, pulsa aceptar.',
+                isInvitee
+                    ? 'Esperando confirmación.\nTe invitaron a este hogar, pulsa aceptar.'
+                    : 'Esperando confirmación.\nSi enviaste la invitación, espera a que la acepten.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.textSecondary),
               ),
             ),
-            const SizedBox(height: AppSpacing.lg),
-            ElevatedButton(
-              onPressed: isLoading ? null : () => _acceptInvite(household.id),
-              child: isLoading
-                  ? const LoadingIndicator(color: Colors.white)
-                  : const Text('Aceptar Invitación'),
-            ),
+            if (isInvitee) ...[
+              const SizedBox(height: AppSpacing.lg),
+              ElevatedButton(
+                onPressed: isLoading ? null : () => _acceptInvite(household.id),
+                child: isLoading
+                    ? const LoadingIndicator(color: Colors.white)
+                    : const Text('Aceptar Invitación'),
+              ),
+            ],
           ],
         ],
       ),
