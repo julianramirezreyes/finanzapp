@@ -1132,6 +1132,201 @@ rollback;
 6. C6.d smoke (after C6.b ships a build with `FZ_DS_AUTOMATION=supabase`): list all and pending; create a monthly payment and one with a budget and one household payment; edit and deactivate it; run a due payment (one expense appears in the account, balance drops once, next date moves one period); run it again (must be refused as not yet due); delete one. Compare the date of the generated transaction with the Go build (decision 1).
 7. Rollback if needed: apply `supabase/rollback/20250101000042_fz_recurring_payments.down.sql` then `20250101000041_fz_legacy_search_path.down.sql`; flip `FZ_DS_AUTOMATION=http`. Payment rows and generated transactions are data and are untouched.
 
+## fz_tax_legacy_search_path and fz_tax (20250101000043, 20250101000044, C7.a) - local only until C7.c
+
+Local only. Ports the database half of `tax_service.go` / `tax_handler.go` (`GET /tax/status`, `PUT /tax/uvt`) and wraps the legacy SQL function `calculate_tax_status` (migrations 022-024). Both tax tables already have RLS on and no grants (027); 044 adds ONE SELECT policy per table, column-level SELECT grants and two SECURITY DEFINER RPCs (`search_path = ''`, identity only from `auth.uid()`, EXECUTE `authenticated` only). The client has NO direct write on either table.
+
+| Object | Kind | Go source |
+|---|---|---|
+| `calculate_tax_status(uuid, integer)` + `search_path = public, extensions, pg_temp` (043) | legacy function, metadata only, body byte-identical (md5 `b0ad59e684edea1a87ad71996878dafd`, pinned in pgTAP 17), still SECURITY INVOKER and still not executable by clients | `GetTaxStatus` step 2 |
+| `fz_tax_aggregates(p_year integer)` -> jsonb | RPC, DEFINER: one consistent snapshot (aggregates + movements + thresholds + custom UVT) | `GetTaxStatus` steps 1, 2, 2b, 4 (data part) |
+| `fz_set_user_uvt(p_year integer, p_uvt_value numeric)` -> jsonb `{year, uvt_value}` | RPC, DEFINER upsert on `(user_id, year)` | `SetCustomUvtValue` + `UpdateUvtValue` validation |
+| policy `fz_user_tax_settings_select_own` (`user_id = auth.uid()`), 6 column SELECT grants | SELECT, `authenticated` | `GetCustomUvtValue` (not needed by the client: the snapshot carries it) |
+| policy `fz_tax_thresholds_select` (`using (true)`), 8 column SELECT grants | SELECT, `authenticated`, shared reference data | `SELECT * FROM finanzapp_tax_thresholds` |
+
+### Decision: where the post-processing lives (D4 rule)
+
+I read `tax_service.go` fully. `GetTaxStatus` does five things: (1) threshold row lookup with a hard-coded fallback, (2) the legacy aggregates, (2b) three extra SQL sums for "movements", (3) pure arithmetic over those numbers: five categories, `limit = threshold_uvt x uvt`, `percentage = value / limit` (0 when limit is 0), `is_exceeded = value >= limit`, `should_declare`, (4) custom UVT lookup and recalculation of the same arithmetic.
+
+- **SQL** (needs the caller's rows, atomicity or authorization): 1, 2, 2b and the custom UVT lookup. They run in ONE call keyed by `auth.uid()`, so the five numbers, the thresholds and the override come from a single consistent snapshot (Go ran six statements with no transaction). The movements sums are not pure presentation: they read transactions with the Bogota year window, so they belong next to the aggregates.
+- **Dart** (C7.b, pure functions over numbers already in hand, unit-testable with `flutter test`): steps 3 and 4. This is the D4 rule ("pure computation over data the caller can already read MAY live in Dart") and the preference stated in the task. Consequence: there is NO `fz_get_tax_status`; the `TaxStatus` DTO is assembled client-side. Cost: the threshold arithmetic exists once, in Dart, and cannot be exercised by pgTAP; it gets its own Dart domain tests.
+- No genuine product tradeoff here: Go's arithmetic is deterministic over its inputs and `double` math is identical in Go and Dart. The one behavioural question found while reading is listed under "Needs a user decision" below (`should_declare` with a custom UVT).
+
+### `fz_tax_aggregates(year)` response (C7.b input)
+
+```json
+{ "year": 2026,
+  "gross_income": 1022, "gross_assets": 805000, "cc_consumption": 150, "total_purchases": 550, "total_consignments": 1022,
+  "movements": 2667,
+  "thresholds": { "uvt_value": 49799, "gross_income_uvt": 1400, "gross_assets_uvt": 4500,
+                  "cc_consumption_uvt": 1400, "total_purchases_uvt": 1400, "total_transfers_uvt": 1400 },
+  "custom_uvt_value": null }
+```
+
+- `thresholds` is the seeded row for the year (2024: 47065, 2025: 49799 in the seed) or, when the year is not seeded, the Go fallback (uvt 49799, 1400 / 4500 / 1400 / 1400 / 1400). All numbers are JSON numbers; Dart reads them with `(x as num).toDouble()`.
+- `custom_uvt_value` is the caller's stored override for that year, or `null`.
+- Dart evaluation to reproduce, in this exact order and with these exact names (they are the strings the screen shows): `Tope de Ingresos Brutos` (gross_income, `gross_income_uvt`), `Tope de Patrimonio Bruto` (gross_assets, `gross_assets_uvt`), `Tope de Compras y Consumos Totales` (total_purchases, `total_purchases_uvt`), `Tope de Consumos mediante Tarjeta de Crédito` (cc_consumption, `cc_consumption_uvt`), `Movimientos (Consignaciones, Depósitos o Inversiones)` (movements, `total_transfers_uvt`). Effective UVT = `custom_uvt_value` when it is non-null and > 0, else `thresholds.uvt_value`. `threshold_value = threshold_uvt x uvt`; `percentage = limit > 0 ? value / limit : 0`; `is_exceeded = value >= limit` (so a zero limit is "exceeded"); `uvt_value` of the DTO is the effective UVT. Note `total_consignments` is returned by the legacy function but Go never used it in the DTO.
+- Set: `rpc('fz_set_user_uvt', params: {'p_year': year, 'p_uvt_value': value})`. Aggregates: `rpc('fz_tax_aggregates', params: {'p_year': year})`. Failures through `mapPostgrestError`: `FZ400` Validation, `FZ401` Unauthenticated, `FZ404` NotFound (profile not provisioned yet).
+
+### Intentional deltas vs the Go API - NEED USER ACCEPTANCE before C7.c
+
+1. **Input validation** (Go: none beyond `uvt > 0`): the year must be in 1900..2200 on both calls (`FZ400`; Go accepted any int and answered 500 for years the date constructor rejects). A UVT that is null, NaN, <= 0, that rounds to 0.00 (e.g. 0.004) or is >= 10^10 (outside `numeric(12,2)`) is `FZ400` (Go: 500 on overflow, silently stored 0.00 for a tiny value, which then counted as "no override"). Spanish messages instead of Go's English `UVT value must be positive`.
+2. **A missing `year` query parameter** no longer defaults to the server's current year: the client always sends a year (the screen already does). An unparsable year in Go also fell back to the current year; now it cannot be expressed.
+3. **Set requires a provisioned profile** (`FZ404` when there is no `finanzapp_users` row). Go JIT-inserted the row in its middleware; here `fz_ensure_current_user` runs on sign-in (C1), so this only happens in a sign-in race. Aggregates for a user without data simply return zeros.
+4. **Response shapes**: set returns `{year, uvt_value}` (Go: `{"message": "UVT value updated successfully"}`); the status is no longer one DTO but the snapshot above, assembled in Dart (the final DTO the screen sees is identical). The Go fallback thresholds are applied by the RPC instead of the service.
+5. **One consistent snapshot** instead of six independent statements (a transaction inserted between Go's queries could appear in one figure and not another). Strictly safer; numbers are equal when nothing changes concurrently.
+6. **Authorization**: identity only from `auth.uid()`; the RPCs have no user parameter (a spoofed `p_user_id` is an undefined-function error, pgTAP-proven). Go also derived it from the JWT, so there is no behaviour change for honest clients; the legacy function itself stays non-executable by clients.
+
+### Needs a user decision (found while reading `tax_service.go`, affects C7.b not C7.a)
+
+- **`should_declare` ignores the custom UVT in Go.** `addCategory` sets `ShouldDeclare = true` using the DEFAULT threshold UVT while building the categories; the later custom-UVT block recomputes `ThresholdValue`, `Percentage` and `IsExceeded` per category but never recomputes `ShouldDeclare`. So with a custom UVT lower or higher than the default, `is_exceeded` flags and `should_declare` can disagree. Spec SDA-7 says "thresholds use the user's UVT (custom overrides default)". Options for the Dart evaluation: (a) exact Go parity (compute `should_declare` from the default UVT, keep the inconsistency); (b) derive `should_declare` from the final categories (`any(is_exceeded)`), i.e. the custom UVT overrides everything. Recommendation: (b), it is what a user who sets a custom UVT expects, and the screen already colours categories from `is_exceeded`; but it is a visible behaviour change for users with a custom UVT. Not decided here; C7.b must not start before the decision.
+
+### Go parity quirks kept on purpose (none blocks C7)
+
+- `calculate_tax_status` ends the year at **Dec 31 23:59:59 Bogota**, so a row in the last fractional second of the year (23:59:59.000001 to 23:59:59.999999) is outside its aggregates. Go's movements window ends one microsecond before the next Jan 1, so such a row IS in movements. Both are reproduced (pgTAP 18 pins it). The legacy body is not touched.
+- `gross_assets` is a point-in-time sum of the balances of ALL the caller's accounts, **soft-deleted ones included**, not a balance at year end, and identical for every year (legacy function; pgTAP pins it).
+- `movements` counts `exclude_from_balance` rows (only internal transfers are excluded) and counts transfers twice; `total_purchases` and `cc_consumption` exclude both.
+- Household-context transactions of the caller's own accounts count (the legacy function filters by account owner only).
+
+### Verified locally
+
+`supabase db reset` OK; `supabase test db`: 19 files, 1329 tests pass (baseline before C7.a: 17 files, 1239). New files: `17_tax_legacy_search_path.test.sql` (10), `18_tax.test.sql` (80). RED observed first for both (17: `relation "finanzapp_transactions" does not exist` from a definer context and the pin missing; 18: every catalog/RPC assertion failing against missing objects). Mutation check on the GREEN suite (movements transfers counted once; movements window widened) failed the expected assertions. Each migration: apply, re-apply, down, down again, re-apply; chain down 044 -> 043 then up 043 -> 044; suite green afterwards. Real concurrency check: four parallel sessions upserting the same (user, year) produced exactly one row and no error.
+
+Down files (run in this order): `supabase/rollback/20250101000044_fz_tax.down.sql`, then `20250101000043_fz_tax_legacy_search_path.down.sql` (settings and threshold rows are data and untouched).
+
+### Production apply (C7.c) - user runs, NOT applied by the agent
+
+Files, in this order (each idempotent, `lock_timeout = 5s`): `supabase/migrations/20250101000043_fz_tax_legacy_search_path.sql`, `20250101000044_fz_tax.sql`. Prerequisites already in production: 027 (RLS on, no grants), 033 not needed (no period logic), `finanzapp_user_tax_settings` with `UNIQUE (user_id, year)` (migration 014).
+
+0. The intentional deltas above (1 to 6) and the `should_declare` question must be answered by the user before C7.b/C7.c. C7.c may proceed only after explicit authorization.
+1. Backup first (T0.7 procedure, new dated folder, `finanzapp_tables.dump` + schema). 043 is metadata on one function; 044 adds two policies, grants and two functions; no data changes.
+2. Pre-checks (all read-only):
+
+```sql
+-- (a) the legacy function exists once, is NOT pinned yet, is INVOKER and is the 024 version
+--     (Bogota boundaries + card guards); local replay body_md5 = b0ad59e684edea1a87ad71996878dafd
+--     (a different md5 means whitespace/drift: compare the logic, STOP only if bogota/guards are false)
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5,
+       position('America/Bogota' in prosrc) > 0 as has_bogota,
+       position('paid_with_credit_card = TRUE' in prosrc) > 0 as has_cc,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where proname = 'calculate_tax_status';   -- expect 1 row, prosecdef f, proconfig null, anon_exec f, auth_exec f
+
+-- (b) none of the new objects exists yet: expect 0 rows
+select proname from pg_proc where pronamespace = 'public'::regnamespace
+  and proname in ('fz_tax_aggregates', 'fz_set_user_uvt');
+
+-- (c) no policy yet and no client grants on the two tables: expect 0 and 0
+select count(*) from pg_policies where tablename in ('finanzapp_user_tax_settings', 'finanzapp_tax_thresholds');
+select count(*) from information_schema.column_privileges
+where table_name in ('finanzapp_user_tax_settings', 'finanzapp_tax_thresholds') and grantee in ('anon', 'authenticated');
+
+-- (d) every column the grants name must exist (a missing one would abort 044): expect 6 and 8
+select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'finanzapp_user_tax_settings'
+  and column_name in ('id', 'user_id', 'year', 'uvt_value', 'created_at', 'updated_at');
+select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'finanzapp_tax_thresholds'
+  and column_name in ('year', 'uvt_value', 'gross_income_uvt', 'gross_assets_uvt', 'cc_consumption_uvt',
+                      'total_purchases_uvt', 'total_transfers_uvt', 'created_at');
+
+-- (e) the upsert target exists: expect 1 row, UNIQUE (user_id, year)
+select conname, pg_get_constraintdef(oid) from pg_constraint
+where conrelid = 'public.finanzapp_user_tax_settings'::regclass and contype = 'u';
+
+-- (f) reference data and existing overrides (info; record). Seed expected: 2024, 2025 at least.
+select * from public.finanzapp_tax_thresholds order by year;
+select user_id, year, uvt_value from public.finanzapp_user_tax_settings order by user_id, year;
+show timezone;
+
+-- (g) BASELINE of the tax figures per user for the current year (record this output; replace 2026 as needed).
+--     The legacy aggregates (what Go gets) and the movements sums (what Go computes in its 3 extra queries).
+select u.id as user_id, s.gross_income, s.gross_assets, s.cc_consumption, s.total_purchases, s.total_consignments
+from public.finanzapp_users u
+cross join lateral public.calculate_tax_status(u.id, 2026) s
+order by u.id;
+
+select a.user_id,
+       coalesce(sum(t.amount) filter (where t.type = 'income'), 0) as income,
+       coalesce(sum(t.amount) filter (where t.type = 'expense'), 0) as expense,
+       coalesce(sum(t.amount) filter (where t.type = 'transfer'), 0) as transfer,
+       coalesce(sum(t.amount) filter (where t.type = 'income'), 0)
+         + coalesce(sum(t.amount) filter (where t.type = 'expense'), 0)
+         + 2 * coalesce(sum(t.amount) filter (where t.type = 'transfer'), 0) as movements
+from public.finanzapp_transactions t
+join public.finanzapp_accounts a on a.id = t.account_id
+where t.date >= make_timestamptz(2026, 1, 1, 0, 0, 0, 'America/Bogota')
+  and t.date <  make_timestamptz(2027, 1, 1, 0, 0, 0, 'America/Bogota')
+  and coalesce(t.is_internal_transfer, false) = false
+group by a.user_id order by a.user_id;
+
+-- (h) nobody is holding or waiting for locks on the tables the apply touches: expect 0 and 0
+select count(*) from pg_locks l join pg_class c on c.oid = l.relation
+where c.relname in ('finanzapp_user_tax_settings', 'finanzapp_tax_thresholds', 'finanzapp_transactions') and not l.granted;
+select count(*) from pg_stat_activity where state like 'idle in transaction%' and datname = current_database();
+```
+
+3. Apply the two files in order (Supabase MCP `execute_sql` / SQL Editor, one file at a time). If a statement times out, check the catalog before retrying (both are idempotent).
+4. Verification (read-only):
+
+```sql
+-- legacy function: still INVOKER (prosecdef f), pinned, body unchanged (md5 equals pre-check (a)), no client execute
+select proname, prosecdef, proconfig, md5(prosrc) as body_md5,
+       has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where proname = 'calculate_tax_status';
+-- expect proconfig {"search_path=public, extensions, pg_temp"}, anon_exec f, auth_exec f
+
+-- the 2 new RPCs: secdef t / search_path "" / anon f / auth t
+select proname, prosecdef, proconfig, has_function_privilege('anon', oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', oid, 'execute') as auth_exec
+from pg_proc where pronamespace = 'public'::regnamespace and proname in ('fz_tax_aggregates', 'fz_set_user_uvt')
+order by proname;
+
+-- total fz_ functions: expect 55 (53 + 2); no PUBLIC execute on any fz_ function: expect 0
+select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fz\_%';
+select count(*) from pg_proc p
+cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%' and a.grantee = 0;
+
+-- every SECURITY DEFINER fz_ function pins search_path to empty: expect 0
+select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fz\_%'
+  and p.prosecdef and not coalesce(p.proconfig @> array['search_path=""'], false);
+
+-- policies: expect 2 rows (fz_user_tax_settings_select_own, fz_tax_thresholds_select), SELECT, {authenticated}
+select tablename, policyname, cmd, roles from pg_policies
+where tablename in ('finanzapp_user_tax_settings', 'finanzapp_tax_thresholds') order by 1;
+
+-- column grants: authenticated SELECT x6 (settings) and x8 (thresholds), no INSERT/UPDATE rows, nothing for anon
+select table_name, grantee, privilege_type, count(*) from information_schema.column_privileges
+where table_schema = 'public' and table_name in ('finanzapp_user_tax_settings', 'finanzapp_tax_thresholds')
+  and grantee in ('anon', 'authenticated')
+group by 1, 2, 3 order by 1, 2, 3;
+
+-- still no table-level grants on any finanzapp table: expect 0; RLS on everywhere: expect 0
+select count(*) from information_schema.role_table_grants
+where table_name like 'finanzapp\_%' and grantee in ('anon', 'authenticated');
+select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and c.relname like 'finanzapp\_%' and not c.relrowsecurity;
+
+-- data unchanged: pre-check (f) again (same override rows, same thresholds) and the legacy aggregates of (g) again
+
+-- functional check as a real user (replace the uuid; rolls back, nothing is written): the figures must equal your
+-- baseline (g) for that user, i.e. gross_income/gross_assets/cc_consumption/total_purchases/total_consignments and
+-- movements = income + expense + 2 x transfer
+begin;
+select set_config('request.jwt.claims', '{"sub":"<your-user-uuid>","role":"authenticated"}', true);
+set local role authenticated;
+select public.fz_tax_aggregates(2026);
+select public.fz_tax_aggregates(2025);
+select * from public.finanzapp_user_tax_settings;                     -- your overrides only
+select year from public.finanzapp_tax_thresholds order by year;       -- reference rows
+rollback;
+```
+
+5. Go keeps working (postgres pooler role bypasses RLS; the only change visible to Go is the function-level search_path, which resolves the same objects): with the existing app build open Taxes for the current year and for 2025, and change the UVT once (then restore it).
+6. C7.d smoke (after C7.b ships a build with `FZ_DS_TAX=supabase`): open the tax screen for the current and previous year and compare every figure with the Go build; set a custom UVT and check thresholds and percentages move (and the should_declare decision once taken); set it back.
+7. Rollback if needed: apply `supabase/rollback/20250101000044_fz_tax.down.sql` then `20250101000043_fz_tax_legacy_search_path.down.sql`; flip `FZ_DS_TAX=http`. Override rows and thresholds are data and are untouched.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
