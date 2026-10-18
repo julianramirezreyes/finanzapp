@@ -2167,3 +2167,11 @@ Note: `supabase_migrations` history in production is EMPTY (the Go runner kept i
 ### C9.e - household default flipped to supabase (2026-10-14)
 
 `DataSourceFlags._defaults` now has `household` on `supabase` (household + snapshots + periods). Every repository is on Supabase by default. Rollback is a rebuild with `--dart-define=FZ_DS_HOUSEHOLD=http` (the Http implementations are still in the tree until X1). `flutter test`: 951 pass, 5 skipped. C9.d was a one-account read-only smoke test plus a rolled-back SQL check of the write RPCs as the real user (settled period refuses update/delete/sync with FZ423, outsider gets FZ403, amount 0 gets FZ400); production data unchanged afterwards.
+
+### X1.1 - Http repositories and flag plumbing removed (2026-10-18)
+
+Providers now return the `Supabase*Repository` implementations directly. Deleted: the 14 `Http*Repository` classes, `data_source_flags.dart` (`DataSourceFlags`, `RepoKey`, `dataSourceFlagsProvider`, `parseDataSource`), `dio_failure_mapper.dart`, the 14 Http contract drivers, the Http transport tests and the flag / mapper tests. The shared contract suites now run against the Supabase driver only (409/400/403 cases still covered). Seam tests assert the provider yields the Supabase repository. New guard: `test/architecture/no_http_transport_test.dart`.
+
+`flutter test`: 957 pass, 5 skipped before; 774 pass, 0 skipped after (the 5 skips were Http contract deltas; the difference is Http-only tests removed). `flutter analyze`: the same 9 pre-existing `onReorder` info hints.
+
+Recovery: local annotated tag `pre-http-removal` (state right before this task). `git checkout pre-http-removal` or revert the X1.1 commits restores the Http implementations and the `FZ_DS_*` flags. Still present for X1.2: `dio_client.dart`, `BackendConfig`, `test/support/fake_dio_adapter.dart` (used by `budgets_tab_harness.dart` and `vault_screen_brand_header_test.dart`).

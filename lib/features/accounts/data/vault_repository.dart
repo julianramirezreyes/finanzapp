@@ -1,8 +1,5 @@
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
-import 'package:finanzapp_v2/core/network/dio_client.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
-import 'package:finanzapp_v2/features/accounts/data/http_vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/supabase_vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
 import 'package:finanzapp_v2/features/accounts/domain/vault_repository.dart';
@@ -11,12 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 export 'package:finanzapp_v2/features/accounts/domain/vault_repository.dart';
 
 final vaultRepositoryProvider = Provider<VaultRepository>((ref) {
-  return switch (ref.watch(dataSourceFlagsProvider).of(RepoKey.vault)) {
-    DataSource.http => HttpVaultRepository(ref.watch(dioProvider)),
-    DataSource.supabase => SupabaseVaultRepository(
-      ref.watch(supabaseClientProvider),
-    ),
-  };
+  return SupabaseVaultRepository(ref.watch(supabaseClientProvider));
 });
 
 final vaultItemsProvider = FutureProvider.family<List<VaultItem>, String>((

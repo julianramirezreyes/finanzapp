@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/auth/data/user_repository.dart';
 
@@ -39,10 +38,6 @@ final userProvisioningProvider = Provider<void>((ref) {
         state.event == AuthChangeEvent.signedIn ||
         state.event == AuthChangeEvent.initialSession;
     if (!isSignIn) return;
-    if (ref.read(dataSourceFlagsProvider).of(RepoKey.user) !=
-        DataSource.supabase) {
-      return;
-    }
     unawaited(_ensureProvisioned(ref));
   });
 }, name: 'userProvisioningProvider');
