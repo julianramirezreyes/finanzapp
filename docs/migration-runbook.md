@@ -2183,3 +2183,52 @@ Recovery: local annotated tag `pre-http-removal` (state right before this task).
 - `pubspec.yaml`: removed `dio`, `json_annotation`, `json_serializable`, `build_runner` (nothing in lib/ or test/ used them).
 - Stale SharedPreferences keys `backend_mode` / `backend_local_url` are left in place (harmless, unread).
 - Guard: `test/architecture/no_http_transport_test.dart` fails on any dio import/wiring, deleted file or `dio:` dependency.
+
+### X1.3 to X1.5 done (2026-10-18)
+
+- X1.3: `SplashHealthNotifier` is now `SplashBootstrapNotifier` (`splashBootstrapProvider`, `splash_bootstrap_notifier.dart`). The unreachable `error` state, `retry()` and the "Sin conexion con el servidor" / "Reintentar" UI are deleted: the preload already swallowed every failure, so an offline or hanging start always reaches `ready` within `kPreloadTimeout` (8 s), covered by tests.
+- X1.4: `kSupabaseUrl` / `kSupabaseAnonKey` read `--dart-define=SUPABASE_URL` / `SUPABASE_ANON_KEY` and fall back to the public defaults (`kDefaultSupabaseUrl` / `kDefaultSupabaseAnonKey`), so a plain `flutter run` / `flutter build apk` is unchanged. `test/architecture/no_secrets_test.dart` fails on a service_role JWT, a Postgres URL with a password, an `sb_secret_` key or a private LAN IP in `lib/`, `env/*.example.json` and `supabase/config.toml`, and asserts the anon constant decodes to role `anon`.
+- X1.5: README rewritten for the Flutter + Supabase architecture; this restore drill added.
+
+## Restore drill (BR-4)
+
+Goal: be able to bring back the data and the app code after the Go backend and the Http transport were removed. Nothing here has credentials; use your own connection strings from the Supabase dashboard (Session pooler, IPv4) and keep them out of git and shell history files that are committed anywhere.
+
+### What exists
+
+| Asset | Where | Notes |
+|---|---|---|
+| Final data backup | `~/backups/finanzapp/2026-10-18-final/` (outside the repos, contains user emails: never commit) | taken after the last migration |
+| `finanzapp_tables.dump` | custom format (`pg_dump -Fc`), schema + data of the `public.finanzapp_*` tables | `pg_restore --list` shows the tables, ACLs and `TABLE DATA` entries |
+| `schema_public.sql` | plain SQL, schema-only dump of `public` (tables, functions, triggers; includes other apps' objects of the shared BDJR project) | reference / rebuild aid; do not run it blindly on a shared project |
+| `auth_users.dump` | custom format, `auth.users` and `auth.identities` (schema + data) | needed so user ids and password hashes survive |
+| Flutter code before the Http removal | tag `pre-http-removal` in this repository (local tag, not pushed) | Http repositories, `FZ_DS_*` flags, Dio and BackendConfig |
+| Go backend | tag `final-before-removal` in the `finanzapp-backend` repository (pushed) | last backend state before retirement |
+| Schema | `supabase/migrations` (53 files) | source of truth; replays on an empty database |
+
+### A. Restore the database
+
+Always rehearse on a scratch database first (local stack: `supabase start`, then the `postgresql://postgres:postgres@127.0.0.1:54322/postgres` URL printed by `supabase status`). Never restore over production without taking a fresh dump first.
+
+1. Inspect the dumps (no changes): `pg_restore --list finanzapp_tables.dump` and `pg_restore --list auth_users.dump`.
+2. Target = a new or empty Supabase project (or the local stack after `supabase db reset`). Apply the schema from the repo, not from the dump: `supabase db push` against the linked project, or `supabase db reset` locally. This recreates tables, RLS, grants and the `fz_*` functions exactly as in git.
+3. Restore auth users first (they own the ids the app tables refer to): `pg_restore --no-owner --data-only --disable-triggers -d "$TARGET_DB_URL" auth_users.dump`. If the target already has users with the same ids, restore into a scratch database and compare before touching the real project.
+4. Restore the application data: `pg_restore --no-owner --data-only --disable-triggers -d "$TARGET_DB_URL" finanzapp_tables.dump`. On an empty scratch database where you want schema and data straight from the dump instead, drop `--data-only` and add `--clean --if-exists`, then re-apply the repo's lockdown migration (`20250101000027_fz_rls_lockdown.sql`) because dump ACLs depend on the source roles.
+5. Verify: `supabase test db` (locally) passes; row counts of `finanzapp_users`, `finanzapp_accounts`, `finanzapp_transactions` match the backup; the lockdown queries in the T0.4 section return 0.
+6. Point the app at the restored project with `--dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...` (anon key from that project's dashboard).
+
+Status: the dump contents were inspected with `pg_restore --list` while writing this drill. A full restore rehearsal onto a scratch database has not been executed as part of this change; run steps 1 to 5 locally once so the procedure is proven before you ever need it.
+
+### B. Roll back the code
+
+- Flutter app with the Go/Http transport: `git checkout pre-http-removal` in `finanzapp`, or create a branch from it (`git switch -c restore-http pre-http-removal`). That state still has the `FZ_DS_*` flags and Http repositories, but the Go service is suspended, so a rollback of the app alone does not bring the API back.
+- Go backend: in the `finanzapp-backend` repository `git checkout final-before-removal`, redeploy it (Render) with its own environment variables (database URL, JWT secret: set in the host dashboard, not in git), and build the app from `pre-http-removal` pointing at it.
+- Database: migrations are idempotent and their `down` files are in `supabase/rollback/` (manual use, after a fresh backup). Data is never rolled back by git; use section A.
+
+### C. What is NOT recoverable from git or these backups
+
+- Secrets: the Go `JWT_SECRET`, the Postgres password, any `service_role` key and Render environment values were never committed. If lost, regenerate them in the Supabase / Render dashboards.
+- Supabase project settings that are not SQL (Auth providers, SMTP, redirect URLs, dashboard-only config) are not in the dumps.
+- Other apps in the shared BDJR project (`mercapp_*`, `planning_web_*`) are outside these dumps except where `schema_public.sql` mentions them.
+- Data created after 2026-10-18 16:40 (backup time) exists only in production.
+- The `pre-http-removal` tag is local only: if this machine is lost it is lost too, unless it was pushed.
