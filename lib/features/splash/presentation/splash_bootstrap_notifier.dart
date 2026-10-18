@@ -22,19 +22,17 @@ final splashHasSessionProvider = Provider<bool>(
 
 /// Notifier that drives the splash screen: with a session it preloads the
 /// dashboard (bounded by [kPreloadTimeout], failures ignored) and then reports
-/// `ready`. It never contacts the Go backend.
-class SplashHealthNotifier extends Notifier<SplashState> {
+/// `ready`. Offline or failing preloads still end in `ready`: the app never
+/// blocks on the network.
+class SplashBootstrapNotifier extends Notifier<SplashState> {
   @override
   SplashState build() => SplashState.connecting;
 
   /// Start the splash bootstrap.
-  void startPolling() {
+  void start() {
     state = SplashState.connecting;
     unawaited(_bootstrap());
   }
-
-  /// Run the bootstrap again.
-  void retry() => startPolling();
 
   Future<void> _bootstrap() async {
     if (ref.read(splashHasSessionProvider)) {
@@ -53,8 +51,8 @@ class SplashHealthNotifier extends Notifier<SplashState> {
   }
 }
 
-/// Provider for splash health notifier.
-final splashHealthProvider =
-    NotifierProvider<SplashHealthNotifier, SplashState>(
-      SplashHealthNotifier.new,
+/// Provider for the splash bootstrap notifier.
+final splashBootstrapProvider =
+    NotifierProvider<SplashBootstrapNotifier, SplashState>(
+      SplashBootstrapNotifier.new,
     );

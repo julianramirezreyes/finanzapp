@@ -1,29 +1,10 @@
-/// Enum representing the possible states of the splash screen during backend connection.
+/// States of the splash bootstrap. The splash only waits for a bounded
+/// dashboard preload and then lets the app in: there is no failure state
+/// because a failed or offline preload is never a reason to block the user.
 enum SplashState {
-  /// Initial state - polling the backend, showing animated loading states.
+  /// Bootstrap running (session check and bounded dashboard preload).
   connecting,
 
-  /// Backend responded successfully, ready to navigate.
+  /// Bootstrap finished, ready to navigate.
   ready,
-
-  /// Connection timeout or error - show retry button.
-  error,
-}
-
-/// Financial-themed loading messages that cycle during connecting state.
-class SplashLoadingMessages {
-  SplashLoadingMessages._();
-
-  static const List<String> cycling = [
-    'Conectando...',
-    'Iniciando servicios...',
-    'Cargando datos...',
-  ];
-}
-
-/// Extension to provide display messages for each state.
-extension SplashStateExtension on SplashState {
-  bool get isTerminal {
-    return this == SplashState.ready || this == SplashState.error;
-  }
 }

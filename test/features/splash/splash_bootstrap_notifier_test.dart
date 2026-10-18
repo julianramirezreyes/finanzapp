@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:finanzapp_v2/features/splash/domain/splash_state.dart';
-import 'package:finanzapp_v2/features/splash/presentation/splash_health_notifier.dart';
+import 'package:finanzapp_v2/features/splash/presentation/splash_bootstrap_notifier.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -43,13 +44,13 @@ void main() {
         dashboard: () async => _data(),
         dashboardCalls: calls,
       );
-      container.listen(splashHealthProvider, (_, _) {});
+      container.listen(splashBootstrapProvider, (_, _) {});
 
-      container.read(splashHealthProvider.notifier).startPolling();
+      container.read(splashBootstrapProvider.notifier).start();
       async.flushMicrotasks();
       async.elapse(const Duration(seconds: 1));
 
-      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(container.read(splashBootstrapProvider), SplashState.ready);
       expect(calls, isEmpty);
     });
   });
@@ -63,16 +64,16 @@ void main() {
         dashboard: () => completer.future,
         dashboardCalls: calls,
       );
-      container.listen(splashHealthProvider, (_, _) {});
+      container.listen(splashBootstrapProvider, (_, _) {});
 
-      container.read(splashHealthProvider.notifier).startPolling();
+      container.read(splashBootstrapProvider.notifier).start();
       async.flushMicrotasks();
-      expect(container.read(splashHealthProvider), SplashState.connecting);
+      expect(container.read(splashBootstrapProvider), SplashState.connecting);
       expect(calls, hasLength(1));
 
       completer.complete(_data());
       async.flushMicrotasks();
-      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(container.read(splashBootstrapProvider), SplashState.ready);
     });
   });
 
@@ -82,12 +83,12 @@ void main() {
         hasSession: true,
         dashboard: () async => throw Exception('network down'),
       );
-      container.listen(splashHealthProvider, (_, _) {});
+      container.listen(splashBootstrapProvider, (_, _) {});
 
-      container.read(splashHealthProvider.notifier).startPolling();
+      container.read(splashBootstrapProvider.notifier).start();
       async.flushMicrotasks();
 
-      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(container.read(splashBootstrapProvider), SplashState.ready);
     });
   });
 
@@ -97,14 +98,14 @@ void main() {
         hasSession: true,
         dashboard: () => Completer<DashboardData>().future,
       );
-      container.listen(splashHealthProvider, (_, _) {});
+      container.listen(splashBootstrapProvider, (_, _) {});
 
-      container.read(splashHealthProvider.notifier).startPolling();
+      container.read(splashBootstrapProvider.notifier).start();
       async.elapse(kPreloadTimeout - const Duration(seconds: 1));
-      expect(container.read(splashHealthProvider), SplashState.connecting);
+      expect(container.read(splashBootstrapProvider), SplashState.connecting);
 
       async.elapse(const Duration(seconds: 2));
-      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(container.read(splashBootstrapProvider), SplashState.ready);
     });
   });
 
@@ -121,11 +122,11 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      container.listen(splashHealthProvider, (_, _) {});
+      container.listen(splashBootstrapProvider, (_, _) {});
 
-      container.read(splashHealthProvider.notifier).startPolling();
+      container.read(splashBootstrapProvider.notifier).start();
       async.flushMicrotasks();
-      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(container.read(splashBootstrapProvider), SplashState.ready);
       expect(builds, 1);
 
       // The home reads the same provider right after the splash: no reload.
@@ -154,11 +155,11 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      container.listen(splashHealthProvider, (_, _) {});
+      container.listen(splashBootstrapProvider, (_, _) {});
 
-      container.read(splashHealthProvider.notifier).startPolling();
+      container.read(splashBootstrapProvider.notifier).start();
       async.flushMicrotasks();
-      expect(container.read(splashHealthProvider), SplashState.ready);
+      expect(container.read(splashBootstrapProvider), SplashState.ready);
 
       // The home screen mounts after the splash exit animation.
       async.elapse(const Duration(milliseconds: 500));
@@ -166,5 +167,46 @@ void main() {
       async.flushMicrotasks();
       expect(builds, 2);
     });
+  });
+
+  test(
+    'offline start (socket error) still reaches ready and lets the app in',
+    () {
+      fakeAsync((async) {
+        final container = _container(
+          hasSession: true,
+          dashboard: () async => throw const SocketException('offline'),
+        );
+        container.listen(splashBootstrapProvider, (_, _) {});
+
+        container.read(splashBootstrapProvider.notifier).start();
+        async.flushMicrotasks();
+
+        expect(container.read(splashBootstrapProvider), SplashState.ready);
+      });
+    },
+  );
+
+  test(
+    'a hanging offline preload is ready exactly at the cap, never later',
+    () {
+      fakeAsync((async) {
+        final container = _container(
+          hasSession: true,
+          dashboard: () => Completer<DashboardData>().future,
+        );
+        container.listen(splashBootstrapProvider, (_, _) {});
+
+        container.read(splashBootstrapProvider.notifier).start();
+        async.elapse(kPreloadTimeout + const Duration(milliseconds: 1));
+        async.flushMicrotasks();
+
+        expect(container.read(splashBootstrapProvider), SplashState.ready);
+      });
+    },
+  );
+
+  test('the splash is a pure bootstrap: only connecting and ready exist', () {
+    expect(SplashState.values, [SplashState.connecting, SplashState.ready]);
   });
 }

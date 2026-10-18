@@ -2,7 +2,7 @@ import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_theme.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/splash/domain/splash_state.dart';
-import 'package:finanzapp_v2/features/splash/presentation/splash_health_notifier.dart';
+import 'package:finanzapp_v2/features/splash/presentation/splash_bootstrap_notifier.dart';
 import 'package:finanzapp_v2/features/splash/presentation/splash_screen.dart';
 import 'package:finanzapp_v2/shared/ui/ui.dart';
 import 'package:flutter/material.dart';
@@ -19,32 +19,26 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// `pump(Duration)`, NUNCA `pumpAndSettle` (colgaría). En el estado `ready` el
 /// splash navega y se desmonta, por lo que ahí sí se puede settle.
 
-/// Notifier fake controlable que NO arranca timers reales (startPolling no-op),
+/// Notifier fake controlable que NO arranca timers reales (start no-op),
 /// permitiendo testear cada estado de forma aislada y emitir `ready` a demanda.
 ///
-/// Extiende [SplashHealthNotifier] para satisfacer la firma tipada de
-/// `splashHealthProvider.overrideWith`, pero sobreescribe `build`/`startPolling`
-/// /`retry` para no tocar dio/dashboard/timers reales.
-class _FakeSplashNotifier extends SplashHealthNotifier {
+/// Extiende [SplashBootstrapNotifier] para satisfacer la firma tipada de
+/// `splashBootstrapProvider.overrideWith`, pero sobreescribe `build`/`start`
+/// para no tocar dashboard/timers reales.
+class _FakeSplashNotifier extends SplashBootstrapNotifier {
   _FakeSplashNotifier(this._initial);
 
   final SplashState _initial;
-  int retryCalls = 0;
 
   @override
   SplashState build() => _initial;
 
   void emit(SplashState next) => state = next;
 
-  // El splash llama startPolling() en postFrameCallback: no-op para no crear
+  // El splash llama start() en postFrameCallback: no-op para no crear
   // Timers reales (que colgarían el test).
   @override
-  void startPolling() {}
-
-  @override
-  void retry() {
-    retryCalls++;
-  }
+  void start() {}
 }
 
 /// SupabaseClient liviano con credenciales dummy: `auth.currentSession` es null
@@ -71,7 +65,7 @@ void main() {
     notifier = _FakeSplashNotifier(initial);
     return ProviderScope(
       overrides: [
-        splashHealthProvider.overrideWith(() => notifier),
+        splashBootstrapProvider.overrideWith(() => notifier),
         if (supabase != null)
           supabaseClientProvider.overrideWithValue(supabase),
       ],
@@ -82,13 +76,10 @@ void main() {
     );
   }
 
-  Widget hostSimple({
-    required SplashState initial,
-    required ThemeData theme,
-  }) {
+  Widget hostSimple({required SplashState initial, required ThemeData theme}) {
     notifier = _FakeSplashNotifier(initial);
     return ProviderScope(
-      overrides: [splashHealthProvider.overrideWith(() => notifier)],
+      overrides: [splashBootstrapProvider.overrideWith(() => notifier)],
       child: MaterialApp(theme: theme, home: const SplashScreen()),
     );
   }
@@ -108,38 +99,18 @@ void main() {
     },
   );
 
-  testWidgets(
-    '7.2 error muestra Reintentar y al tocarlo llama notifier.retry()',
-    (tester) async {
-      await tester.pumpWidget(
-        hostSimple(initial: SplashState.error, theme: AppTheme.lightTheme),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
+  testWidgets('connecting no muestra UI de error ni de reintento', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      hostSimple(initial: SplashState.connecting, theme: AppTheme.lightTheme),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('Reintentar'), findsOneWidget);
-      expect(notifier.retryCalls, 0);
-
-      await tester.tap(find.text('Reintentar'));
-      await tester.pump();
-
-      expect(notifier.retryCalls, 1);
-    },
-  );
-
-  testWidgets(
-    '7.2 error usa AppColors.expense (correcto en dark, no color claro)',
-    (tester) async {
-      await tester.pumpWidget(
-        hostSimple(initial: SplashState.error, theme: AppTheme.darkTheme),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.text('Sin conexión con el servidor'),
-      );
-      expect(paragraph.text.style?.color, AppColors.expense);
-    },
-  );
+    expect(find.text('Reintentar'), findsNothing);
+    expect(find.text('Sin conexión con el servidor'), findsNothing);
+    expect(find.textContaining('servidor'), findsNothing);
+  });
 
   testWidgets(
     '7.3 al pasar a ready navega a /login (sin sesión) una sola vez',
@@ -188,21 +159,20 @@ void main() {
     },
   );
 
-  testWidgets(
-    '7.5 wordmark FinanzApp != textPrimary claro bajo darkTheme',
-    (tester) async {
-      await tester.pumpWidget(
-        hostSimple(initial: SplashState.connecting, theme: AppTheme.darkTheme),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
+  testWidgets('7.5 wordmark FinanzApp != textPrimary claro bajo darkTheme', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      hostSimple(initial: SplashState.connecting, theme: AppTheme.darkTheme),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
 
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.text('FinanzApp'),
-      );
-      // onSurface en dark es claro (legible); lo que NO debe ser es el texto
-      // oscuro hardcodeado del boceto literal (AppColors.textPrimary), que
-      // sería invisible sobre el fondo oscuro.
-      expect(paragraph.text.style?.color, isNot(AppColors.textPrimary));
-    },
-  );
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text('FinanzApp'),
+    );
+    // onSurface en dark es claro (legible); lo que NO debe ser es el texto
+    // oscuro hardcodeado del boceto literal (AppColors.textPrimary), que
+    // sería invisible sobre el fondo oscuro.
+    expect(paragraph.text.style?.color, isNot(AppColors.textPrimary));
+  });
 }

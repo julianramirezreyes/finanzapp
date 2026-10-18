@@ -10,14 +10,14 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../shared/ui/ui.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../domain/splash_state.dart';
-import 'splash_health_notifier.dart';
+import 'splash_bootstrap_notifier.dart';
 
 /// Splash screen premium: isotipo animado que respira, fondo con profundidad,
 /// un gesto de carga calmado (scanner) y salida elegante (fade + scale) antes
 /// de navegar.
 ///
-/// Solo PRESENTACIÓN. La lógica de health-check (polling, backoff, timeout,
-/// preload, retry) vive en [SplashHealthNotifier] y NO se toca aquí. La
+/// Solo PRESENTACIÓN. La lógica de arranque (preload acotado del dashboard)
+/// vive en [SplashBootstrapNotifier] y NO se toca aquí. La
 /// navegación en `ready` ('/'|'/login' según sesión Supabase) se conserva.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -50,11 +50,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Only start polling if not already ready.
-      final currentState = ref.read(splashHealthProvider);
+      // Only start the bootstrap if not already ready.
+      final currentState = ref.read(splashBootstrapProvider);
       if (currentState != SplashState.ready) {
         try {
-          ref.read(splashHealthProvider.notifier).startPolling();
+          ref.read(splashBootstrapProvider.notifier).start();
         } catch (e) {
           debugPrint('SplashScreen init error: $e');
         }
@@ -86,11 +86,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
-    final splashState = ref.watch(splashHealthProvider);
+    final splashState = ref.watch(splashBootstrapProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = MediaQuery.of(context).disableAnimations;
 
-    ref.listen<SplashState>(splashHealthProvider, (previous, next) {
+    ref.listen<SplashState>(splashBootstrapProvider, (previous, next) {
       if (next == SplashState.ready) _leaveTo(next);
     });
 
@@ -135,12 +135,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                           opacity: _entry.value.clamp(0.0, 1.0),
                           child: Transform.scale(
                             scale: 0.85 + 0.15 * e,
-                            child: BrandMark(
-                              size: 88,
-                              glow: splashState == SplashState.error
-                                  ? 0.25
-                                  : glow,
-                            ),
+                            child: BrandMark(size: 88, glow: glow),
                           ),
                         );
                       },
@@ -198,57 +193,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
             _RotatingMessage(reduceMotion: reduceMotion),
           ],
         );
-      case SplashState.error:
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Chip de error: relleno resuelto por brillo (no pastel claro
-            // hardcodeado). Redundancia icono + texto + color (no solo rojo).
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.md,
-              ),
-              decoration: BoxDecoration(
-                color: context.stateFill(AppColors.expense),
-                borderRadius: BorderRadius.circular(AppSpacing.chipRadius),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.cloud_off_rounded,
-                    size: AppSpacing.iconSizeMedium,
-                    color: AppColors.expense,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text(
-                    'Sin conexión con el servidor',
-                    style: GoogleFonts.inter(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.expense,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xl),
-            ElevatedButton.icon(
-              onPressed: () => ref.read(splashHealthProvider.notifier).retry(),
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Reintentar'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.textOnPrimary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.xxl,
-                  vertical: AppSpacing.md,
-                ),
-              ),
-            ),
-          ],
-        );
     }
   }
 }
@@ -265,7 +209,7 @@ class _RotatingMessage extends StatefulWidget {
 
 class _RotatingMessageState extends State<_RotatingMessage> {
   static const _messages = [
-    'Conectando con el servidor...',
+    'Iniciando...',
     'Verificando seguridad...',
     'Cargando tu información...',
     'Preparando tu espacio...',
