@@ -17,9 +17,6 @@ const _forbiddenImports = <String>[
 const _allowlist = <String, String>{
   // Auth is the session boundary: it owns the Supabase client.
   'lib/features/auth/presentation/auth_controller.dart': 'auth boundary',
-  // Go-backend connectivity UI; deleted with the Go API (X1.2 / X1.3).
-  'lib/features/settings/presentation/widgets/backend_config_card.dart':
-      'removed in X1.2',
 };
 
 bool _isUiFile(String path) =>

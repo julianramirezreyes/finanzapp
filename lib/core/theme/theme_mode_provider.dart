@@ -10,8 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 ///
 /// Por eso es un [Notifier] en memoria (sin SharedPreferences). Si en el futuro
 /// se quisiera recordar la elección entre reinicios, este es el único punto a
-/// cambiar (leer/escribir SharedPreferences siguiendo el patrón de
-/// `backend_config_provider.dart`).
+/// cambiar (leer/escribir SharedPreferences).
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
   ThemeMode build() => ThemeMode.light;

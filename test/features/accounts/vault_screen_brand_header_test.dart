@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
-import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
@@ -15,20 +13,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../support/fake_dio_adapter.dart';
-
 /// boveda-brand-backdrop [auto]: VaultScreen INTEGRA el hero de marca
 /// (BrandedVaultHeader) arriba y envuelve el body en BrandedScreenBackground
 /// (wash sin watermark). El header reemplaza el AppBar plano y se ve SIEMPRE
 /// (incluso en loading), con el nombre de la cuenta y, cuando hay datos de la
 /// cuenta, el subtítulo `Bóveda · {tipo}` y el total formateado.
-class _FixedDioNotifier extends DioClientNotifier {
-  _FixedDioNotifier(this._dio);
-  final Dio _dio;
-  @override
-  Dio build() => _dio;
-}
-
 void _ignoreBenignListTileAssertion() {
   final previous = FlutterError.onError;
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -58,13 +47,9 @@ Future<void> _pumpVault(
   _ignoreBenignListTileAssertion();
   const accountId = 'acc-1';
 
-  final adapter = FakeDioAdapter(statusCode: 200);
-  final dio = buildFakeDio(adapter);
-
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        dioProvider.overrideWith(() => _FixedDioNotifier(dio)),
         pocketsProvider(accountId).overrideWith((ref) async => []),
         vaultDebtSummaryProvider(accountId).overrideWith((ref) async => []),
         vaultItemsProvider(accountId).overrideWith((ref) {

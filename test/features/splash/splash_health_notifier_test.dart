@@ -1,8 +1,6 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
-import 'package:finanzapp_v2/core/config/backend_config_provider.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:finanzapp_v2/features/splash/domain/splash_state.dart';
 import 'package:finanzapp_v2/features/splash/presentation/splash_health_notifier.dart';
@@ -18,12 +16,6 @@ DashboardData _data() => DashboardData(
   pocketsCounts: const {},
 );
 
-/// Any use of the Go backend client fails the test: the splash must not touch it.
-class _ForbiddenDioNotifier extends DioClientNotifier {
-  @override
-  Dio build() => throw StateError('splash must not use the Go backend client');
-}
-
 ProviderContainer _container({
   required bool hasSession,
   required Future<DashboardData> Function() dashboard,
@@ -31,7 +23,6 @@ ProviderContainer _container({
 }) {
   final container = ProviderContainer(
     overrides: [
-      dioProvider.overrideWith(_ForbiddenDioNotifier.new),
       splashHasSessionProvider.overrideWithValue(hasSession),
       dashboardProvider.overrideWith((ref) {
         dashboardCalls?.add(1);
@@ -122,7 +113,6 @@ void main() {
       var builds = 0;
       final container = ProviderContainer(
         overrides: [
-          dioProvider.overrideWith(_ForbiddenDioNotifier.new),
           splashHasSessionProvider.overrideWithValue(true),
           dashboardProvider.overrideWith((ref) async {
             builds++;
@@ -156,7 +146,6 @@ void main() {
       var builds = 0;
       final container = ProviderContainer(
         overrides: [
-          dioProvider.overrideWith(_ForbiddenDioNotifier.new),
           splashHasSessionProvider.overrideWithValue(true),
           dashboardProvider.overrideWith((ref) async {
             builds++;

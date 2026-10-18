@@ -16,7 +16,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// `PersonalBudgetTab` / `HouseholdBudgetTab` tests.
 ///
 /// Lives at the TOP-LEVEL `test/support/`, mirroring the repo's established
-/// shared-test-infra convention (`fake_dio_adapter.dart`) rather than a
+/// shared-test-infra convention (see `fake_supabase_http.dart`) rather than a
 /// feature-scoped `test/features/budgets/support/`.
 ///
 /// **Household-provider note (MANDATORY):** `PersonalBudgetTab.build()`

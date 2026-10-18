@@ -2175,3 +2175,11 @@ Providers now return the `Supabase*Repository` implementations directly. Deleted
 `flutter test`: 957 pass, 5 skipped before; 774 pass, 0 skipped after (the 5 skips were Http contract deltas; the difference is Http-only tests removed). `flutter analyze`: the same 9 pre-existing `onReorder` info hints.
 
 Recovery: local annotated tag `pre-http-removal` (state right before this task). `git checkout pre-http-removal` or revert the X1.1 commits restores the Http implementations and the `FZ_DS_*` flags. Still present for X1.2: `dio_client.dart`, `BackendConfig`, `test/support/fake_dio_adapter.dart` (used by `budgets_tab_harness.dart` and `vault_screen_brand_header_test.dart`).
+
+### X1.2 - Dio, BackendConfig and the backend settings card removed (2026-10-18)
+
+- Deleted `core/network/dio_client.dart`, `core/config/backend_config*.dart`, `settings/.../backend_config_card.dart`, `test/support/fake_dio_adapter.dart`.
+- Settings now shows only the theme card (the "backend configuration" and "about the backend" cards are gone).
+- `pubspec.yaml`: removed `dio`, `json_annotation`, `json_serializable`, `build_runner` (nothing in lib/ or test/ used them).
+- Stale SharedPreferences keys `backend_mode` / `backend_local_url` are left in place (harmless, unread).
+- Guard: `test/architecture/no_http_transport_test.dart` fails on any dio import/wiring, deleted file or `dio:` dependency.

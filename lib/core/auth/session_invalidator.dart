@@ -27,9 +27,8 @@ import 'package:finanzapp_v2/features/transactions/data/transactions_provider.da
 /// (Riverpod semantics; repo precedent: household_history_screen.dart:69-70).
 ///
 /// Infrastructure providers are deliberately EXCLUDED — they are user-agnostic:
-/// dioProvider, baseUrlProvider, repositories, supabaseClientProvider,
-/// themeModeProvider, backendConfigProvider, the router. Invalidating them would
-/// tear down the network/theme stack for no reason.
+/// repositories, supabaseClientProvider, themeModeProvider, the router.
+/// Invalidating them would tear down the client/theme stack for no reason.
 final List<ProviderOrFamily> userDataProviders = <ProviderOrFamily>[
   accountsListProvider,
   debtSummaryProvider,
@@ -61,7 +60,7 @@ final List<ProviderOrFamily> userDataProviders = <ProviderOrFamily>[
 ///
 /// Placement rationale (ADR-4): the listener lives here, NOT inside
 /// `AuthController.signOut()`. This catches EVERY sign-out path — manual sign-out,
-/// token-refresh failure, and the dio client's dead-session handling — from a
+/// token-refresh failure and any externally-triggered sign-out — from a
 /// single source of truth, instead of coupling the auth feature to all data
 /// features and missing externally-triggered sign-outs.
 ///
