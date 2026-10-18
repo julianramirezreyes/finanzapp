@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
-import 'package:finanzapp_v2/features/budgets/data/http_budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/household_budget_tab.dart';
@@ -17,7 +16,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/budgets_tab_harness.dart';
-import '../../support/fake_dio_adapter.dart';
 import '../../support/fakes/fake_budget_repository.dart';
 
 Budget _budget(String id, int displayOrder) => Budget(
@@ -127,21 +125,6 @@ List<String> _visibleIds(WidgetTester tester) => tester
     .toList();
 
 void main() {
-  test('household reorder sends the captured household scope', () async {
-    final adapter = FakeDioAdapter(statusCode: 200, responseJson: {});
-    final repository = HttpBudgetRepository(buildFakeDio(adapter));
-
-    await repository.reorderBudgets([
-      _budget('b', 1),
-      _budget('a', 0),
-    ], householdId: 'house-1');
-
-    expect(adapter.lastRequest.path, '/budgets/reorder');
-    expect(adapter.lastRequest.uri.queryParameters, {
-      'household_id': 'house-1',
-    });
-  });
-
   testWidgets('household goals use stable-keyed reorderable list', (
     tester,
   ) async {

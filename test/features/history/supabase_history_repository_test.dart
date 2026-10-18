@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:finanzapp_v2/core/data/data_failure.dart';
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/history/data/history_repository.dart';
 import 'package:finanzapp_v2/features/history/data/supabase_history_repository.dart';
@@ -291,18 +290,10 @@ void main() {
   });
 
   group('historyRepositoryProvider', () {
-    test('supabase flag selects SupabaseHistoryRepository', () {
+    test('provider returns SupabaseHistoryRepository', () {
       final fake = FakeSupabaseHttp();
       final container = ProviderContainer(
-        overrides: [
-          supabaseClientProvider.overrideWithValue(fake.client),
-          dataSourceFlagsProvider.overrideWithValue(
-            DataSourceFlags.resolve(
-              all: '',
-              byKey: {RepoKey.history: 'supabase'},
-            ),
-          ),
-        ],
+        overrides: [supabaseClientProvider.overrideWithValue(fake.client)],
       );
       addTearDown(container.dispose);
 

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:finanzapp_v2/core/data/data_failure.dart';
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/assets/data/asset_repository.dart';
 import 'package:finanzapp_v2/features/assets/data/supabase_asset_repository.dart';
@@ -194,16 +193,10 @@ void main() {
   });
 
   group('assetRepositoryProvider', () {
-    test('supabase flag selects SupabaseAssetRepository', () {
+    test('provider returns SupabaseAssetRepository', () {
       final container = ProviderContainer(
         overrides: [
           supabaseClientProvider.overrideWithValue(FakeSupabaseHttp().client),
-          dataSourceFlagsProvider.overrideWithValue(
-            DataSourceFlags.resolve(
-              all: '',
-              byKey: {RepoKey.assets: 'supabase'},
-            ),
-          ),
         ],
       );
       addTearDown(container.dispose);

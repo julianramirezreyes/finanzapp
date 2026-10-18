@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:finanzapp_v2/core/data/data_failure.dart';
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/supabase_budget_repository.dart';
@@ -418,19 +417,11 @@ void main() {
     });
   });
 
-  group('budgetRepositoryProvider (supabase flag)', () {
-    test('selects SupabaseBudgetRepository', () async {
+  group('budgetRepositoryProvider', () {
+    test('returns SupabaseBudgetRepository', () async {
       final fake = FakeSupabaseHttp();
       final container = ProviderContainer(
-        overrides: [
-          dataSourceFlagsProvider.overrideWithValue(
-            DataSourceFlags.resolve(
-              all: '',
-              byKey: {RepoKey.budgets: 'supabase'},
-            ),
-          ),
-          supabaseClientProvider.overrideWithValue(fake.client),
-        ],
+        overrides: [supabaseClientProvider.overrideWithValue(fake.client)],
       );
       addTearDown(container.dispose);
 

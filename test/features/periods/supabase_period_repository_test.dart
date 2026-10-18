@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:finanzapp_v2/core/data/data_failure.dart';
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/periods/data/period_repository.dart';
 import 'package:finanzapp_v2/features/periods/data/supabase_period_repository.dart';
@@ -321,18 +320,10 @@ void main() {
   });
 
   group('periodRepositoryProvider', () {
-    test('supabase flag selects SupabasePeriodRepository', () {
+    test('provider returns SupabasePeriodRepository', () {
       final fake = FakeSupabaseHttp();
       final container = ProviderContainer(
-        overrides: [
-          supabaseClientProvider.overrideWithValue(fake.client),
-          dataSourceFlagsProvider.overrideWithValue(
-            DataSourceFlags.resolve(
-              all: '',
-              byKey: {RepoKey.household: 'supabase'},
-            ),
-          ),
-        ],
+        overrides: [supabaseClientProvider.overrideWithValue(fake.client)],
       );
       addTearDown(container.dispose);
 

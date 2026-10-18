@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:finanzapp_v2/core/data/data_failure.dart';
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/core/supabase/supabase_client_provider.dart';
 import 'package:finanzapp_v2/features/tax/data/supabase_tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/data/tax_repository.dart';
@@ -257,15 +256,10 @@ void main() {
   });
 
   group('taxRepositoryProvider', () {
-    test('supabase flag selects SupabaseTaxRepository', () {
+    test('provider returns SupabaseTaxRepository', () {
       final fake = FakeSupabaseHttp();
       final container = ProviderContainer(
-        overrides: [
-          supabaseClientProvider.overrideWithValue(fake.client),
-          dataSourceFlagsProvider.overrideWithValue(
-            DataSourceFlags.resolve(all: '', byKey: {RepoKey.tax: 'supabase'}),
-          ),
-        ],
+        overrides: [supabaseClientProvider.overrideWithValue(fake.client)],
       );
       addTearDown(container.dispose);
 

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:finanzapp_v2/core/data/data_failure.dart';
-import 'package:finanzapp_v2/core/data/data_source_flags.dart';
 import 'package:finanzapp_v2/features/auth/data/user_repository.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,20 +22,12 @@ Session _session() => Session(
 );
 
 class _Harness {
-  _Harness({DataSource source = DataSource.supabase, Object? error}) {
+  _Harness({Object? error}) {
     repo = FakeUserRepository(error: error);
     container = ProviderContainer(
       overrides: [
         authStateProvider.overrideWith((ref) => events.stream),
         userRepositoryProvider.overrideWithValue(repo),
-        dataSourceFlagsProvider.overrideWithValue(
-          DataSourceFlags.resolve(
-            all: '',
-            byKey: {
-              RepoKey.user: source == DataSource.supabase ? 'supabase' : 'http',
-            },
-          ),
-        ),
       ],
     );
     // Prime the listener the way main.dart does.
@@ -64,7 +55,7 @@ void main() {
 
   tearDown(() => harness.dispose());
 
-  test('signedIn provisions the user once when the flag is supabase', () async {
+  test('signedIn provisions the user once', () async {
     harness = _Harness();
 
     await harness.emit(AuthChangeEvent.signedIn, session: _session());
@@ -104,14 +95,6 @@ void main() {
     await harness.emit(AuthChangeEvent.tokenRefreshed, session: _session());
     await harness.emit(AuthChangeEvent.userUpdated, session: _session());
     await harness.emit(AuthChangeEvent.signedOut);
-
-    expect(harness.repo.provisionCalls, 0);
-  });
-
-  test('with the http flag nothing changes: no provisioning call', () async {
-    harness = _Harness(source: DataSource.http);
-
-    await harness.emit(AuthChangeEvent.signedIn, session: _session());
 
     expect(harness.repo.provisionCalls, 0);
   });
