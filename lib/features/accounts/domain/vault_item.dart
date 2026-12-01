@@ -41,6 +41,12 @@ class VaultItem {
   String get cardHolder => parsedData['holder'] ?? '';
   String get cardNumber => parsedData['number'] ?? '';
   String get cardExpiry => parsedData['expiry'] ?? '';
+
+  /// Groups a card number in blocks of four: 1234567890123456 → 1234 5678 9012 3456.
+  String get displayCardNumber => formatCardNumber(cardNumber);
+
+  /// 0725 and 07/25 both read as 07/25.
+  String get displayCardExpiry => formatCardExpiry(cardExpiry);
   String get cardCvv => parsedData['cvv'] ?? '';
   List<int> get cutoffDays {
     final days = parsedData['cutoff_days'];
@@ -55,4 +61,27 @@ class VaultItem {
     if (debt == null) return 0.0;
     return (debt as num).toDouble();
   }
+}
+
+/// Visual grouping only. The stored value is left as the user typed it.
+String formatCardNumber(String raw) {
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.length < 8) return raw.trim();
+  final groups = <String>[];
+  for (var i = 0; i < digits.length; i += 4) {
+    final end = i + 4 > digits.length ? digits.length : i + 4;
+    groups.add(digits.substring(i, end));
+  }
+  return groups.join(' ');
+}
+
+/// Inserts the slash when the expiry was saved as four digits.
+String formatCardExpiry(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.contains('/')) return trimmed;
+  final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+  if (digits.length == 4) {
+    return '${digits.substring(0, 2)}/${digits.substring(2)}';
+  }
+  return trimmed;
 }

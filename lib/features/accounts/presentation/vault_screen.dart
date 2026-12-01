@@ -5,6 +5,7 @@ import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/pocket.dart';
+import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
 import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/pay_debt_dialog.dart';
 import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
@@ -165,99 +166,97 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       decimalDigits: 0,
       locale: 'es_CO',
     );
-    final total = meta.balance != null
-        ? currency.format(meta.balance)
-        : null;
+    final total = meta.balance != null ? currency.format(meta.balance) : null;
 
     final body = itemsAsync.when(
-        data: (items) {
-          final creditCards = items
-              .where((i) => i.isCard && i.cardType == 'credit')
-              .toList();
-          final hasCreditCards = creditCards.isNotEmpty;
+      data: (items) {
+        final creditCards = items
+            .where((i) => i.isCard && i.cardType == 'credit')
+            .toList();
+        final hasCreditCards = creditCards.isNotEmpty;
 
-          if (items.isEmpty) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                children: [
-                  if (hasCreditCards) _buildDebtPanel(debtAsync, isDark),
-                  // Estado vacío con la marca de agua tenue de la entidad detrás
-                  // (solo aquí, NUNCA cuando la bóveda tiene ítems).
-                  SizedBox(
-                    height: AppSpacing.emptyStateMinHeight,
-                    child: VaultEmptyState(
-                      accountName: widget.accountName,
-                      onAddItem: () => _showAddItemDialog(context),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          final orderedItems = _applySavedOrder(items);
-
+        if (items.isEmpty) {
           return SingleChildScrollView(
             padding: const EdgeInsets.all(AppSpacing.lg),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildPocketsSection(context),
-
-                const SizedBox(height: AppSpacing.lg),
-                const Divider(),
-                const SizedBox(height: AppSpacing.md),
-
                 if (hasCreditCards) _buildDebtPanel(debtAsync, isDark),
-
-                const SizedBox(height: AppSpacing.lg),
-
-                Text(
-                  'Tarjetas y Cuentas',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: context.onSurface,
+                // Estado vacío con la marca de agua tenue de la entidad detrás
+                // (solo aquí, NUNCA cuando la bóveda tiene ítems).
+                SizedBox(
+                  height: AppSpacing.emptyStateMinHeight,
+                  child: VaultEmptyState(
+                    accountName: widget.accountName,
+                    onAddItem: () => _showAddItemDialog(context),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-
-                ReorderableListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: orderedItems.length,
-                  onReorder: (oldIndex, newIndex) {
-                    if (oldIndex < newIndex) {
-                      newIndex -= 1;
-                    }
-                    final reordered = List<dynamic>.from(orderedItems);
-                    final item = reordered.removeAt(oldIndex);
-                    reordered.insert(newIndex, item);
-                    _saveOrder(reordered);
-                  },
-                  itemBuilder: (context, index) {
-                    final item = orderedItems[index];
-                    return FadeSlideTransition(
-                      key: ValueKey(item.id),
-                      index: index,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                        child: _VaultItemCard(
-                          item: item,
-                          accountId: widget.accountId,
-                        ),
-                      ),
-                    );
-                  },
                 ),
               ],
             ),
           );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, s) => Center(child: Text("Error: $e")),
-      );
+        }
+
+        final orderedItems = _applySavedOrder(items);
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildPocketsSection(context),
+
+              const SizedBox(height: AppSpacing.lg),
+              const Divider(),
+              const SizedBox(height: AppSpacing.md),
+
+              if (hasCreditCards) _buildDebtPanel(debtAsync, isDark),
+
+              const SizedBox(height: AppSpacing.lg),
+
+              Text(
+                'Tarjetas y Cuentas',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: context.onSurface,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: orderedItems.length,
+                onReorder: (oldIndex, newIndex) {
+                  if (oldIndex < newIndex) {
+                    newIndex -= 1;
+                  }
+                  final reordered = List<dynamic>.from(orderedItems);
+                  final item = reordered.removeAt(oldIndex);
+                  reordered.insert(newIndex, item);
+                  _saveOrder(reordered);
+                },
+                itemBuilder: (context, index) {
+                  final item = orderedItems[index];
+                  return FadeSlideTransition(
+                    key: ValueKey(item.id),
+                    index: index,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                      child: _VaultItemCard(
+                        item: item,
+                        accountId: widget.accountId,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        );
+      },
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, s) => Center(child: Text("Error: $e")),
+    );
 
     return Scaffold(
       body: Column(
@@ -384,7 +383,9 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                               cardTitle,
                               style: TextStyle(
                                 fontWeight: FontWeight.w500,
-                                color: isDark ? Colors.white : AppColors.textPrimary,
+                                color: isDark
+                                    ? Colors.white
+                                    : AppColors.textPrimary,
                               ),
                             ),
                             if (installments > 1)
@@ -1496,6 +1497,7 @@ class _VaultItemCardState extends ConsumerState<_VaultItemCard> {
                   _buildDetailRow(
                     "Número",
                     data['number'],
+                    display: formatCardNumber(data['number'] ?? ''),
                     isSensitive: true,
                     copyable: true,
                   ),
@@ -1505,6 +1507,7 @@ class _VaultItemCardState extends ConsumerState<_VaultItemCard> {
                         child: _buildDetailRow(
                           "Vence",
                           data['expiry'],
+                          display: formatCardExpiry(data['expiry'] ?? ''),
                           isSensitive: true,
                         ),
                       ),
@@ -1571,12 +1574,14 @@ class _VaultItemCardState extends ConsumerState<_VaultItemCard> {
   Widget _buildDetailRow(
     String label,
     String? value, {
+    String? display,
     bool isSensitive = false,
     bool copyable = false,
   }) {
     if (value == null || value.isEmpty) return const SizedBox.shrink();
 
-    final displayValue = (isSensitive && _isObscured) ? '•••• ••••' : value;
+    final shown = (display == null || display.isEmpty) ? value : display;
+    final displayValue = (isSensitive && _isObscured) ? '•••• ••••' : shown;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
