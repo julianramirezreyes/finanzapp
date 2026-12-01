@@ -602,6 +602,14 @@ rollback;
 5. Go keeps working (it uses the postgres pooler role and bypasses RLS; no trigger or table definition changed): with the existing app build create, edit and delete a transaction and open the dashboard.
 6. C3.d smoke (after C3.b ships a build with `FZ_DS_TRANSACTIONS=supabase`): create an expense, an income and a transfer; edit amount/date/account; delete; pay a credit card (partial); filter the budget history; household transactions wait for C9.
 
+## Card payment flow (single use case)
+
+- Debt rule (server, `fz_vault_debt_summary`): a card's debt is DERIVED. A payment is an expense with category exactly `Pago Tarjeta`, `paid_with_credit_card = false` and `vault_card_id` = the card. Only `fz_pay_credit_card` writes such a row; a plain expense (even described "Pago de deuda tarjeta") does NOT reduce any debt.
+- Dart: `PayCreditCardUseCase` (`lib/features/transactions/domain/pay_credit_card_use_case.dart`, provider in `data/pay_credit_card_provider.dart`) is the only caller of `TransactionRepository.payCreditCard`. It owns the validation (card chosen, `0 < amount <= 10,000,000`, source is not a credit account), the default description (`Pago Tarjeta de Crédito`) and returns a typed `PayCreditCardResult`. The vault "Pagar Tarjeta" dialog and the "Pagar Tarjeta de Crédito" toggle of the movement form both delegate to it, and both refresh the same `kCardPaymentScope` (transactions + balances + debt).
+- The form never falls back to a plain expense: with the toggle on, a missing card or invalid amount blocks the save with a message; without cards or payable accounts the toggle is disabled. The date is the form picker (the dialog uses now).
+- Edits: the server keeps `exclude_from_balance`, `paid_with_credit_card` and `context` of the stored row and fixes a canonical payment's type, category and card, so the form shows those controls locked on edit.
+- Tests: `test/features/transactions/pay_credit_card_use_case_test.dart`, `add_transaction_card_flow_test.dart` (form payloads per kind), `supabase/tests/33_transaction_kind_matrix.test.sql` (balance and debt per kind for create, update and delete through the real functions).
+
 ## fz_budgets, fz_reorder_budgets and fz_budget_configs (20250101000036, 20250101000037, 20250101000038, C4.a) - local only until C4.c
 
 Ports `budget_service.go`, `budget_config_service.go` and their handlers. Three migrations, each with a pgTAP file written first (RED observed, then GREEN) and a down file. Nothing was applied to production.
