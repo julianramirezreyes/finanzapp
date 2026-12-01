@@ -18,6 +18,10 @@ import 'package:finanzapp_v2/features/automation/presentation/recurring_payments
 import 'package:finanzapp_v2/features/accounts/presentation/vault_screen.dart';
 import 'package:finanzapp_v2/features/transactions/domain/transaction.dart';
 import 'package:finanzapp_v2/features/settings/presentation/settings_screen.dart';
+import 'package:finanzapp_v2/features/trades/presentation/trade_detail_screen.dart';
+import 'package:finanzapp_v2/features/trades/presentation/trade_purchase_screen.dart';
+import 'package:finanzapp_v2/features/trades/presentation/trade_sale_screen.dart';
+import 'package:finanzapp_v2/features/trades/presentation/trade_screen.dart';
 import 'package:finanzapp_v2/features/splash/presentation/splash_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -112,6 +116,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/assets',
         builder: (context, state) => const AssetsScreen(),
+      ),
+      GoRoute(
+        path: '/trades',
+        builder: (context, state) => const TradeScreen(),
+      ),
+      GoRoute(
+        path: '/trades/purchase',
+        builder: (context, state) => const TradePurchaseScreen(),
+      ),
+      GoRoute(
+        path: '/trades/sale',
+        builder: (context, state) => const TradeSaleScreen(),
+      ),
+      GoRoute(
+        path: '/trades/item/:id',
+        builder: (context, state) =>
+            TradeDetailScreen(id: state.pathParameters['id']!),
       ),
       GoRoute(
         path: '/history/personal',

@@ -34,6 +34,7 @@ class _QuickActionsNotifier extends StateNotifier<AsyncValue<List<String>>> {
   }
 
   static const _storageKey = 'quick_actions_enabled';
+  static const _tradesSeenKey = 'quick_actions_seen_trades';
 
   static const List<String> _defaultActions = [
     'Historial',
@@ -41,17 +42,26 @@ class _QuickActionsNotifier extends StateNotifier<AsyncValue<List<String>>> {
     'Hogar',
     'Automático',
     'Activos',
+    'Compra y venta',
     'Declaración',
   ];
 
   Future<void> _loadFromStorage() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getStringList(_storageKey);
-    state = AsyncValue.data(
-      (saved != null && saved.isNotEmpty)
-          ? List<String>.from(saved)
-          : List<String>.from(_defaultActions),
-    );
+    final actions = (saved != null && saved.isNotEmpty)
+        ? List<String>.from(saved)
+        : List<String>.from(_defaultActions);
+    // People who already saved their shortcuts never saw this one. Turn it
+    // on once; if they switch it off afterwards, that choice stays.
+    if (prefs.getBool(_tradesSeenKey) != true) {
+      if (!actions.contains('Compra y venta')) {
+        actions.add('Compra y venta');
+      }
+      await prefs.setStringList(_storageKey, actions);
+      await prefs.setBool(_tradesSeenKey, true);
+    }
+    state = AsyncValue.data(actions);
   }
 
   void setActions(List<String> actions) {
@@ -500,6 +510,11 @@ class DashboardScreen extends ConsumerWidget {
                 onTap: () => context.push('/assets'),
               ),
               app_ui.ActionChipData(
+                icon: Icons.storefront,
+                label: 'Compra y venta',
+                onTap: () => context.push('/trades'),
+              ),
+              app_ui.ActionChipData(
                 icon: Icons.assignment,
                 label: 'Declaración',
                 onTap: () => context.push('/tax'),
@@ -604,14 +619,7 @@ class DashboardScreen extends ConsumerWidget {
       ref.read(quickActionsStateProvider).value ??
           _QuickActionsNotifier._defaultActions,
     );
-    final allLabels = [
-      'Historial',
-      'Metas',
-      'Hogar',
-      'Automático',
-      'Activos',
-      'Declaración',
-    ];
+    final allLabels = _QuickActionsNotifier._defaultActions;
 
     showDialog(
       context: context,

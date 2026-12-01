@@ -129,6 +129,14 @@ class AppDrawer extends ConsumerWidget {
                   '/assets',
                   null,
                 ),
+                _buildDrawerItem(
+                  context,
+                  Icons.storefront_outlined,
+                  Icons.storefront,
+                  'Compra y venta',
+                  '/trades',
+                  null,
+                ),
                 const Divider(indent: AppSpacing.lg, endIndent: AppSpacing.lg),
                 _buildDrawerItem(
                   context,
