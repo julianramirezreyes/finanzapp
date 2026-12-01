@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../auth/presentation/auth_controller.dart';
 import '../../dashboard/data/dashboard_provider.dart';
+import '../../dashboard/presentation/net_worth_visibility.dart';
 import '../domain/splash_state.dart';
 
 /// Longest the splash waits for the dashboard preload before letting the app in.
@@ -35,6 +36,7 @@ class SplashBootstrapNotifier extends Notifier<SplashState> {
   }
 
   Future<void> _bootstrap() async {
+    await ref.read(netWorthHiddenProvider.notifier).ready;
     if (ref.read(splashHasSessionProvider)) {
       // The dashboard provider is auto-dispose: hold a listener so the preload
       // survives until the home screen subscribes to it.

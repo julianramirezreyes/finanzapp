@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/features/assets/data/asset_repository.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:finanzapp_v2/features/automation/data/automation_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
@@ -7,6 +8,7 @@ import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/household/data/household_provider.dart';
 import 'package:finanzapp_v2/features/household/presentation/household_history_screen.dart'
     show householdSnapshotProvider;
+import 'package:finanzapp_v2/features/dashboard/presentation/net_worth_visibility.dart';
 import 'package:finanzapp_v2/features/dashboard/presentation/widgets/app_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -123,6 +125,7 @@ class DashboardScreen extends ConsumerWidget {
                 ref.invalidate(householdProvider);
                 ref.invalidate(householdSnapshotProvider);
                 ref.invalidate(pendingPaymentsProvider);
+                ref.invalidate(assetsListProvider);
               },
             ),
           ],
@@ -130,13 +133,18 @@ class DashboardScreen extends ConsumerWidget {
         drawer: const AppDrawer(),
         body: dashboardAsync.when(
           data: (data) => RefreshIndicator(
-            onRefresh: () async => ref.refresh(dashboardProvider),
+            onRefresh: () async {
+              ref.invalidate(assetsListProvider);
+              ref.invalidate(dashboardProvider);
+              await ref.read(dashboardProvider.future);
+            },
             child: ListView(
               padding: const EdgeInsets.all(AppSpacing.lg),
               children: [
                 FadeSlideTransition(
                   child: _buildBalanceCard(
                     context,
+                    ref,
                     data.totalBalanceWithPockets,
                     currencyFormat,
                   ),
@@ -273,6 +281,7 @@ class DashboardScreen extends ConsumerWidget {
                           width: 400,
                           child: _buildBalanceCard(
                             context,
+                            ref,
                             data.totalBalanceWithPockets,
                             currencyFormat,
                           ),
@@ -349,17 +358,35 @@ class DashboardScreen extends ConsumerWidget {
 
   Widget _buildBalanceCard(
     BuildContext context,
-    double balance,
+    WidgetRef ref,
+    double cash,
     NumberFormat format,
   ) {
+    final hidden = ref.watch(netWorthHiddenProvider);
+    final assetsAsync = ref.watch(assetsListProvider);
+    final assetsTotal = assetsAsync.maybeWhen(
+      data: (assets) =>
+          assets.fold<double>(0, (sum, asset) => sum + asset.value),
+      orElse: () => 0,
+    );
+    final netWorth = cash + assetsTotal;
     return BalanceCard(
       label: 'Tu Patrimonio Neto',
-      amount: balance,
+      amount: netWorth,
+      secondaryLabel: 'Saldo en dinero',
+      secondaryAmount: cash,
+      obscured: hidden,
       format: format,
-      isPositive: balance >= 0,
+      isPositive: netWorth >= 0,
       trailing: IconButton(
-        icon: const Icon(Icons.visibility_off, color: Colors.white70),
-        onPressed: () {},
+        tooltip: hidden ? 'Mostrar' : 'Ocultar',
+        icon: Icon(
+          hidden ? Icons.visibility : Icons.visibility_off,
+          color: Colors.white70,
+        ),
+        onPressed: () {
+          ref.read(netWorthHiddenProvider.notifier).toggle();
+        },
       ),
     );
   }

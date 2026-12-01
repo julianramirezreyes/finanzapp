@@ -3,10 +3,19 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
+import 'package:finanzapp_v2/features/dashboard/presentation/net_worth_visibility.dart';
 import 'package:finanzapp_v2/features/splash/domain/splash_state.dart';
 import 'package:finanzapp_v2/features/splash/presentation/splash_bootstrap_notifier.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _InstantVisibility extends NetWorthHiddenNotifier {
+  @override
+  bool build() => false;
+
+  @override
+  Future<void> get ready => Future<void>.value();
+}
 
 DashboardData _data() => DashboardData(
   totalBalance: 0,
@@ -25,6 +34,7 @@ ProviderContainer _container({
   final container = ProviderContainer(
     overrides: [
       splashHasSessionProvider.overrideWithValue(hasSession),
+      netWorthHiddenProvider.overrideWith(_InstantVisibility.new),
       dashboardProvider.overrideWith((ref) {
         dashboardCalls?.add(1);
         return dashboard();
@@ -115,6 +125,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           splashHasSessionProvider.overrideWithValue(true),
+          netWorthHiddenProvider.overrideWith(_InstantVisibility.new),
           dashboardProvider.overrideWith((ref) async {
             builds++;
             return _data();
@@ -148,6 +159,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           splashHasSessionProvider.overrideWithValue(true),
+          netWorthHiddenProvider.overrideWith(_InstantVisibility.new),
           dashboardProvider.overrideWith((ref) async {
             builds++;
             throw Exception('network down');

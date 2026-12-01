@@ -12,6 +12,9 @@ class BalanceCard extends StatelessWidget {
   final double? trend;
   final String? trendLabel;
   final Widget? trailing;
+  final String? secondaryLabel;
+  final double? secondaryAmount;
+  final bool obscured;
 
   const BalanceCard({
     super.key,
@@ -22,6 +25,9 @@ class BalanceCard extends StatelessWidget {
     this.trend,
     this.trendLabel,
     this.trailing,
+    this.secondaryLabel,
+    this.secondaryAmount,
+    this.obscured = false,
   });
 
   @override
@@ -65,12 +71,35 @@ class BalanceCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            currencyFormat.format(amount),
+            obscured ? '••••••' : currencyFormat.format(amount),
             style: AppTypography.balance.copyWith(
               color: Colors.white,
               fontSize: 32,
             ),
           ),
+          if (secondaryLabel != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                Text(
+                  secondaryLabel!,
+                  style: AppTypography.bodyMedium.copyWith(
+                    color: Colors.white.withValues(alpha: 0.85),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  obscured
+                      ? '••••••'
+                      : currencyFormat.format(secondaryAmount ?? 0),
+                  style: AppTypography.bodyMedium.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (trend != null) ...[
             const SizedBox(height: AppSpacing.sm),
             Row(
