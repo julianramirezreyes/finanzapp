@@ -2,12 +2,15 @@ import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
+import 'package:finanzapp_v2/features/accounts/domain/account.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
 import 'package:finanzapp_v2/features/household/data/household_provider.dart';
+import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
 import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
+import 'package:finanzapp_v2/features/transactions/domain/pay_credit_card_use_case.dart';
 import 'package:finanzapp_v2/features/transactions/domain/transaction.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +46,15 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
 
   String? _selectionValue;
 
+  bool get _isEditing => widget.transactionToEdit != null;
+
+  /// Editing a card payment: its identity (type, card, category) is fixed by
+  /// the server, so the type selector and the card are locked.
+  bool get _isEditingCanonicalPayment =>
+      _isEditing && _isCanonicalCardPayment(widget.transactionToEdit!);
+
+  static const String _lockedOnEdit = 'No se puede cambiar al editar';
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +67,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       _context = t.context;
       _accountId = t.accountId;
       _destinationAccountId = t.destinationAccountId;
+      _pocketId = t.pocketId;
       _excludeFromBalance = t.excludeFromBalance;
       _paidWithCreditCard = t.paidWithCreditCard;
       _creditCardAccountId = t.vaultCardId;
@@ -152,18 +165,29 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   const SizedBox(height: AppSpacing.lg),
                   _buildCategorySelector(ref),
                   const SizedBox(height: AppSpacing.lg),
-                  _buildAccountSelector(accounts, currency),
+                  _buildAccountSelector(
+                    _payingCreditCard
+                        ? payableSourceAccounts(accounts)
+                        : accounts,
+                    currency,
+                  ),
                   if (_type == 'transfer') ...[
                     const SizedBox(height: AppSpacing.lg),
                     _buildDestinationAccountSelector(accounts, currency),
                   ],
-                  const SizedBox(height: AppSpacing.lg),
-                  _buildExcludeFromBalanceSwitch(isDark),
+                  if (!_payingCreditCard) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    _buildExcludeFromBalanceSwitch(isDark),
+                  ],
                   if (_type == 'expense') ...[
                     const SizedBox(height: AppSpacing.sm),
-                    _buildPayCreditCardDebtSwitch(isDark),
-                    const SizedBox(height: AppSpacing.sm),
-                    _buildCreditCardSwitch(isDark),
+                    _buildPayCreditCardDebtSwitch(isDark, accounts),
+                    // Paying a card is its own movement: it cannot also be a
+                    // card purchase.
+                    if (!_payingCreditCard) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _buildCreditCardSwitch(isDark),
+                    ],
                   ],
                   const SizedBox(height: AppSpacing.xxxl),
                   _buildSubmitButton(isEditing, isDark),
@@ -198,14 +222,18 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         ),
       ],
       selected: {_type},
-      onSelectionChanged: (Set<String> newSelection) {
-        setState(() {
-          _type = newSelection.first;
-          if (_type == 'transfer') {
-            _selectionValue = null;
-          }
-        });
-      },
+      onSelectionChanged: _isEditingCanonicalPayment
+          ? null
+          : (Set<String> newSelection) {
+              setState(() {
+                _type = newSelection.first;
+                // The payment toggle only exists for expenses.
+                if (_type != 'expense') _payingCreditCard = false;
+                if (_type == 'transfer') {
+                  _selectionValue = null;
+                }
+              });
+            },
       style: ButtonStyle(
         backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
           if (states.contains(WidgetState.selected)) {
@@ -451,7 +479,12 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                         ),
                       ),
                     ],
-                    onChanged: _paidWithCreditCard
+                    // Locked only where the server fixes it: edits keep the stored
+                    // context and card payments are always personal. A card
+                    // purchase (paid with credit card) may be personal OR
+                    // household: the goal list is per context, so the selection
+                    // resets, but the card toggle and card are kept.
+                    onChanged: (_isEditing || _payingCreditCard)
                         ? null
                         : (v) {
                             setState(() {
@@ -462,6 +495,16 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   ),
                 ),
               ),
+              if (_isEditing || _payingCreditCard)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: Text(
+                    _isEditing
+                        ? _lockedOnEdit
+                        : 'Los pagos de tarjeta son personales',
+                    style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  ),
+                ),
             ],
           ),
         ),
@@ -582,6 +625,23 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
               ),
             ]);
           }
+        }
+
+        // Keep what is stored: a category that is not in today's list (for
+        // example a "Pago Tarjeta" row that is not a canonical payment) must
+        // not be silently replaced by the first item on save.
+        final stored = widget.transactionToEdit;
+        if (stored != null &&
+            stored.budgetId == null &&
+            _type == stored.type &&
+            _selectionValue == 'static:${stored.category}' &&
+            !items.any((i) => i.value == _selectionValue)) {
+          items.add(
+            DropdownMenuItem(
+              value: _selectionValue,
+              child: Text(stored.category),
+            ),
+          );
         }
 
         if (_selectionValue == null ||
@@ -709,8 +769,13 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   .toList(),
               onChanged: (v) => setState(() {
                 _accountId = v;
-                // Limpiar selección de TC si no pertenece a la nueva cuenta
-                if (_creditCardAccountId != null && v != null) {
+                // A card PURCHASE is booked on the card's own account, so drop
+                // the card if it does not belong to the new account. A card
+                // PAYMENT is funded from any non-credit account: the card
+                // never belongs to the source, so it must be kept.
+                if (_paidWithCreditCard &&
+                    _creditCardAccountId != null &&
+                    v != null) {
                   final creditCardsAsync = ref.read(
                     creditCardsWithDebtProvider,
                   );
@@ -813,7 +878,13 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String?>(
-                value: _pocketId,
+                // A stored pocket that has not loaded yet is kept in the form
+                // state; the dropdown only shows it once it is in the items.
+                value:
+                    pocketsAsync.valueOrNull?.any((p) => p.id == _pocketId) ??
+                        false
+                    ? _pocketId
+                    : null,
                 isExpanded: true,
                 hint: const Text('Sin bolsillo'),
                 items: [
@@ -876,7 +947,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   ),
                 ),
                 Text(
-                  'Regístralo en el historial pero no descuentes dinero',
+                  _isEditing
+                      ? _lockedOnEdit
+                      : 'Regístralo en el historial pero no descuentes dinero',
                   style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                 ),
               ],
@@ -884,7 +957,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
           ),
           Switch(
             value: _excludeFromBalance,
-            onChanged: _paidWithCreditCard
+            onChanged: (_paidWithCreditCard || _isEditing)
                 ? null
                 : (bool value) {
                     setState(() => _excludeFromBalance = value);
@@ -897,7 +970,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     );
   }
 
-  Widget _buildPayCreditCardDebtSwitch(bool isDark) {
+  Widget _buildPayCreditCardDebtSwitch(bool isDark, List<Account> accounts) {
     final creditCardsAsync = ref.watch(creditCardsWithDebtProvider);
     // Read the data if present; loading/error are surfaced by the status footer
     // below instead of being silently coerced to an empty list.
@@ -907,6 +980,14 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         filteredCreditCards.any((c) => c['id'] == _creditCardAccountId)
         ? _creditCardAccountId
         : null;
+    final payableAccounts = payableSourceAccounts(accounts);
+    final noCards = creditCardsAsync.hasValue && filteredCreditCards.isEmpty;
+    final noPayableAccount = payableAccounts.isEmpty;
+    // Paying a card needs a card and a non-credit source. Without them the
+    // toggle is disabled (and says why) instead of falling back to a plain
+    // expense. Edits can never flip it: the server fixes what a row is.
+    final canTurnOn =
+        !_isEditing && filteredCreditCards.isNotEmpty && !noPayableAccount;
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -947,7 +1028,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                       ),
                     ),
                     Text(
-                      'Descarta saldo, registra como pago de deuda',
+                      _isEditing
+                          ? _lockedOnEdit
+                          : 'Descarta saldo, registra como pago de deuda',
                       style: TextStyle(
                         fontSize: 12,
                         color: AppColors.textMuted,
@@ -958,22 +1041,31 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
               ),
               Switch(
                 value: _payingCreditCard,
-                onChanged: (bool value) {
-                  setState(() {
-                    _payingCreditCard = value;
-                    if (_payingCreditCard) {
-                      _paidWithCreditCard = false;
-                      _excludeFromBalance = false;
-                      _selectionValue = 'static:GastoGeneral';
-                      if (filteredCreditCards.isNotEmpty) {
-                        _creditCardAccountId =
-                            filteredCreditCards.first['id'] as String?;
-                      }
-                    } else {
-                      _creditCardAccountId = null;
-                    }
-                  });
-                },
+                onChanged: (!_payingCreditCard && !canTurnOn) || _isEditing
+                    ? null
+                    : (bool value) {
+                        setState(() {
+                          _payingCreditCard = value;
+                          if (_payingCreditCard) {
+                            _paidWithCreditCard = false;
+                            _excludeFromBalance = false;
+                            // A payment is always personal and is paid from a
+                            // non-credit account.
+                            _context = 'personal';
+                            _selectionValue = 'static:GastoGeneral';
+                            _creditCardAccountId =
+                                filteredCreditCards.first['id'] as String?;
+                            if (!payableAccounts.any(
+                              (a) => a.id == _accountId,
+                            )) {
+                              _accountId = payableAccounts.first.id;
+                            }
+                          } else {
+                            _creditCardAccountId = null;
+                            _selectionValue = null;
+                          }
+                        });
+                      },
                 activeTrackColor: AppColors.warning,
                 thumbColor: WidgetStateProperty.all(Colors.white),
               ),
@@ -1015,16 +1107,34 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                       child: Text('${card['title']} ($debtStr)'),
                     );
                   }).toList(),
-                  onChanged: (String? value) {
-                    setState(() {
-                      _creditCardAccountId = value;
-                    });
-                  },
+                  onChanged: _isEditing
+                      ? null
+                      : (String? value) {
+                          setState(() {
+                            _creditCardAccountId = value;
+                          });
+                        },
                 ),
               ),
             ),
           ],
-          _creditCardStatusFooter(creditCardsAsync, _payingCreditCard),
+          if (noPayableAccount && !_isEditing && !_payingCreditCard)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: Text(
+                'No hay cuentas disponibles para realizar el pago',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.warning,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+          _creditCardStatusFooter(
+            creditCardsAsync,
+            _payingCreditCard ||
+                ((noCards || creditCardsAsync.hasError) && !_isEditing),
+          ),
         ],
       ),
     );
@@ -1074,7 +1184,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                       ),
                     ),
                     Text(
-                      'No descuenta saldo, cuenta para DIAN',
+                      _isEditing
+                          ? _lockedOnEdit
+                          : 'No descuenta saldo, cuenta para DIAN',
                       style: TextStyle(
                         fontSize: 12,
                         color: AppColors.textMuted,
@@ -1085,22 +1197,24 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
               ),
               Switch(
                 value: _paidWithCreditCard,
-                onChanged: (bool value) {
-                  setState(() {
-                    _paidWithCreditCard = value;
-                    if (_paidWithCreditCard) {
-                      _payingCreditCard = false;
-                      _excludeFromBalance = true;
-                      if (filteredCreditCards.isNotEmpty) {
-                        _creditCardAccountId =
-                            filteredCreditCards.first['id'] as String?;
-                      }
-                    } else {
-                      _creditCardAccountId = null;
-                      _selectionValue = null;
-                    }
-                  });
-                },
+                onChanged: _isEditing
+                    ? null
+                    : (bool value) {
+                        setState(() {
+                          _paidWithCreditCard = value;
+                          if (_paidWithCreditCard) {
+                            _payingCreditCard = false;
+                            _excludeFromBalance = true;
+                            if (filteredCreditCards.isNotEmpty) {
+                              _creditCardAccountId =
+                                  filteredCreditCards.first['id'] as String?;
+                            }
+                          } else {
+                            _creditCardAccountId = null;
+                            _selectionValue = null;
+                          }
+                        });
+                      },
                 activeTrackColor: AppColors.primary,
                 thumbColor: WidgetStateProperty.all(Colors.white),
               ),
@@ -1309,185 +1423,219 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     }
   }
 
+  /// Pays a card through [PayCreditCardUseCase], the same path as the vault
+  /// "Pagar Tarjeta" dialog. It NEVER falls back to a plain expense: when the
+  /// use case rejects the payment the form stays open with the reason.
+  Future<void> _submitCardPayment() async {
+    final cards =
+        ref.read(creditCardsWithDebtProvider).valueOrNull ??
+        const <Map<String, dynamic>>[];
+    final cardId = cards.any((c) => c['id'] == _creditCardAccountId)
+        ? _creditCardAccountId
+        : null;
+    final accounts =
+        ref.read(accountsListProvider).valueOrNull ?? const <Account>[];
+    final source = accounts.where((a) => a.id == _accountId).firstOrNull;
+
+    final result = await ref.read(payCreditCardUseCaseProvider)(
+      vaultCardId: cardId,
+      amount: _amount,
+      sourceAccount: source,
+      date: _date,
+      description: _description,
+    );
+    if (!mounted) return;
+
+    switch (result) {
+      case PayCreditCardFailure(:final message):
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      case PayCreditCardSuccess():
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Pago registrado')));
+        invalidateAfterCardPayment(ref);
+        try {
+          if (mounted) context.pop();
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Error: $e')));
+          }
+        }
+    }
+  }
+
   Future<void> _submit() async {
-    if (_formKey.currentState!.validate()) {
-      _formKey.currentState!.save();
+    if (!_formKey.currentState!.validate()) return;
+    _formKey.currentState!.save();
 
-      String finalCategory = 'General';
-      String? finalBudgetId;
+    final edited = widget.transactionToEdit;
+    if (edited == null && _payingCreditCard && _type == 'expense') {
+      await _submitCardPayment();
+      return;
+    }
 
-      if (_selectionValue != null) {
-        if (_selectionValue!.startsWith("budget:")) {
-          finalBudgetId = _selectionValue!.split(":")[1];
-          final householdAsync = ref.read(householdProvider);
-          final String? targetAuthId = _context == 'household'
-              ? householdAsync.valueOrNull?.id
-              : null;
-          final budgets = await ref.read(
-            budgetsListProvider(targetAuthId).future,
-          );
-          final budget = budgets.firstWhere(
-            (b) => b.id == finalBudgetId,
-            orElse: () => Budget(
-              id: '',
-              userId: '',
-              category: 'General',
-              limitAmount: 0,
-              period: '',
-            ),
-          );
-          finalCategory = budget.category;
-        } else {
-          finalCategory = _selectionValue!.split(":")[1];
-        }
-      } else {
-        finalCategory = _type == 'transfer' ? 'Transferencia' : 'General';
-      }
+    String finalCategory = 'General';
+    String? finalBudgetId;
 
-      String? finalHouseholdId;
-      if (_context == 'household') {
+    if (_selectionValue != null) {
+      if (_selectionValue!.startsWith("budget:")) {
+        finalBudgetId = _selectionValue!.split(":")[1];
         final householdAsync = ref.read(householdProvider);
-        if (householdAsync.value != null) {
-          finalHouseholdId = householdAsync.value!.id;
-        } else {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('No tienes un hogar configurado.')),
-            );
-          }
-          return;
-        }
+        final String? targetAuthId = _context == 'household'
+            ? householdAsync.valueOrNull?.id
+            : null;
+        final budgets = await ref.read(
+          budgetsListProvider(targetAuthId).future,
+        );
+        final budget = budgets.firstWhere(
+          (b) => b.id == finalBudgetId,
+          orElse: () => Budget(
+            id: '',
+            userId: '',
+            category: 'General',
+            limitAmount: 0,
+            period: '',
+          ),
+        );
+        finalCategory = budget.category;
+      } else {
+        finalCategory = _selectionValue!.split(":")[1];
       }
+    } else {
+      finalCategory = _type == 'transfer' ? 'Transferencia' : 'General';
+    }
 
-      try {
-        if (widget.transactionToEdit != null) {
-          final t = widget.transactionToEdit!;
-
-          final isCanonicalPayment = _isCanonicalCardPayment(t);
-          final toUpdate = Transaction(
-            id: t.id,
-            accountId: _accountId!,
-            amount: _amount,
-            type: _type,
-            category: isCanonicalPayment ? t.category : finalCategory,
-            description: _description,
-            date: _date,
-            context: isCanonicalPayment ? t.context : _context,
-            householdId: isCanonicalPayment ? t.householdId : finalHouseholdId,
-            budgetId: isCanonicalPayment ? null : finalBudgetId,
-            destinationAccountId: _destinationAccountId,
-            pocketId: _pocketId,
-            userId: t.userId,
-            excludeFromBalance: _excludeFromBalance,
-            paidWithCreditCard: isCanonicalPayment
-                ? false
-                : _type == 'expense'
-                ? _paidWithCreditCard
-                : false,
-            creditCardAccountId: null,
-            vaultCardId: isCanonicalPayment
-                ? t.vaultCardId
-                : _type == 'expense' && _paidWithCreditCard
-                ? _creditCardAccountId
-                : null,
-            installments: isCanonicalPayment
-                ? 1
-                : _paidWithCreditCard
-                ? _installments
-                : 1,
+    // Edits keep the stored context: the server never rewrites it.
+    final contextForTx = edited?.context ?? _context;
+    String? finalHouseholdId;
+    if (edited != null) {
+      finalHouseholdId = edited.householdId;
+    } else if (_context == 'household') {
+      final householdAsync = ref.read(householdProvider);
+      if (householdAsync.value != null) {
+        finalHouseholdId = householdAsync.value!.id;
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No tienes un hogar configurado.')),
           );
-
-          await ref
-              .read(transactionRepositoryProvider)
-              .updateTransaction(toUpdate);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Transacción actualizada')),
-            );
-          }
-        } else if (_payingCreditCard &&
-            _creditCardAccountId != null &&
-            _accountId != null &&
-            _amount > 0) {
-          // Paying down a card: record ONLY the payment. The backend keys the
-          // effect to the card and subtracts the cash itself. Creating a twin
-          // generic transaction here would re-add the debt (double-write).
-          await ref
-              .read(transactionRepositoryProvider)
-              .payCreditCard(
-                vaultCardId: _creditCardAccountId!,
-                amount: _amount,
-                accountId: _accountId!,
-                date: _date,
-                description: _description.isNotEmpty
-                    ? _description
-                    : 'Pago de deuda tarjeta',
-              );
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('Pago registrado')));
-          }
-        } else {
-          await ref
-              .read(transactionRepositoryProvider)
-              .createTransaction(
-                accountId: _accountId!,
-                amount: _amount,
-                type: _type,
-                category: finalCategory,
-                description: _description,
-                date: _date,
-                context: _context,
-                householdId: finalHouseholdId,
-                budgetId: finalBudgetId,
-                destinationAccountId: _destinationAccountId,
-                pocketId: _pocketId,
-                excludeFromBalance: _excludeFromBalance,
-                paidWithCreditCard: _type == 'expense'
-                    ? _paidWithCreditCard
-                    : false,
-                creditCardAccountId: null,
-                vaultCardId: _type == 'expense' && _paidWithCreditCard
-                    ? _creditCardAccountId
-                    : null,
-                installments: _paidWithCreditCard ? _installments : 1,
-              );
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('Transacción creada')));
-          }
         }
+        return;
+      }
+    }
 
-        // Every create/update/pay path moves money: refresh the tx effect set.
-        // The card's debt is keyed by its OWNER account, not the paying account,
-        // so ALSO refresh the debt rollups whenever credit-card debt changed —
-        // that is BOTH paying down a card (_payingCreditCard) AND charging an
-        // expense to a card (_paidWithCreditCard). The previous code only fired
-        // debtEffects on the pay-down path, so a card expense left the debt
-        // summary stale (new-b7-2). One call with the union scope avoids the
-        // double-invalidation the old branch risked (R4).
-        final paidDebtChanged =
-            (_payingCreditCard && _creditCardAccountId != null) ||
-            (_type == 'expense' && _paidWithCreditCard);
-        invalidateAfterMutation(
-          ref,
-          scope: {
-            DataMutation.txEffects,
-            if (paidDebtChanged) DataMutation.debtEffects,
-          },
+    if (_type == 'transfer' &&
+        (_destinationAccountId == null || _destinationAccountId!.isEmpty)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Elige la cuenta destino')),
+        );
+      }
+      return;
+    }
+
+    final cardForTx = _type == 'expense' && _paidWithCreditCard
+        ? _creditCardAccountId
+        : null;
+
+    try {
+      if (edited != null) {
+        final isCanonicalPayment = _isCanonicalCardPayment(edited);
+        // The server keeps the balance classification, the card-purchase flag
+        // and the context of the stored row, so the payload carries them as
+        // they are (the form shows those controls locked).
+        final toUpdate = Transaction(
+          id: edited.id,
+          accountId: _accountId!,
+          amount: _amount,
+          type: _type,
+          category: isCanonicalPayment ? edited.category : finalCategory,
+          description: _description,
+          date: _date,
+          context: contextForTx,
+          householdId: finalHouseholdId,
+          budgetId: isCanonicalPayment ? null : finalBudgetId,
+          destinationAccountId: _destinationAccountId,
+          pocketId: _pocketId,
+          userId: edited.userId,
+          excludeFromBalance: edited.excludeFromBalance,
+          paidWithCreditCard: isCanonicalPayment
+              ? false
+              : _type == 'expense'
+              ? edited.paidWithCreditCard
+              : false,
+          creditCardAccountId: null,
+          vaultCardId: isCanonicalPayment ? edited.vaultCardId : cardForTx,
+          installments: isCanonicalPayment
+              ? 1
+              : edited.paidWithCreditCard
+              ? _installments
+              : 1,
         );
 
+        await ref
+            .read(transactionRepositoryProvider)
+            .updateTransaction(toUpdate);
         if (mounted) {
-          context.pop();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Transacción actualizada')),
+          );
         }
-      } catch (e) {
+      } else {
+        await ref
+            .read(transactionRepositoryProvider)
+            .createTransaction(
+              accountId: _accountId!,
+              amount: _amount,
+              type: _type,
+              category: finalCategory,
+              description: _description,
+              date: _date,
+              context: _context,
+              householdId: finalHouseholdId,
+              budgetId: finalBudgetId,
+              destinationAccountId: _destinationAccountId,
+              pocketId: _pocketId,
+              excludeFromBalance: _excludeFromBalance,
+              paidWithCreditCard: _type == 'expense'
+                  ? _paidWithCreditCard
+                  : false,
+              creditCardAccountId: null,
+              vaultCardId: cardForTx,
+              installments: _paidWithCreditCard ? _installments : 1,
+            );
         if (mounted) {
           ScaffoldMessenger.of(
             context,
-          ).showSnackBar(SnackBar(content: Text('Error: $e')));
+          ).showSnackBar(const SnackBar(content: Text('Transacción creada')));
         }
+      }
+
+      // Every create/update moves money: refresh the tx effect set. A card
+      // purchase (or a cash advance) also moves card debt, which is keyed by
+      // the card's OWNER account, so refresh the debt rollups too.
+      final debtChanged =
+          (_type == 'expense' && _paidWithCreditCard) || cardForTx != null;
+      invalidateAfterMutation(
+        ref,
+        scope: {
+          DataMutation.txEffects,
+          if (debtChanged) DataMutation.debtEffects,
+        },
+      );
+
+      if (mounted) {
+        context.pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
