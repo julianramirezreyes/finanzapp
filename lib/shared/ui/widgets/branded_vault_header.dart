@@ -5,7 +5,7 @@ import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/shared/ui/widgets/bank_avatar.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:finanzapp_v2/shared/ui/widgets/brand_symbol.dart';
 
 /// HERO HEADER de marca para la pantalla de bóveda — patrón "header como
 /// tarjeta": una banda de color (gradiente de marca) con esquinas inferiores
@@ -67,7 +67,7 @@ class BrandedVaultHeader extends StatelessWidget {
       bottom: Radius.circular(AppSpacing.cardRadius * 1.2),
     );
 
-    final asset = brand?.asset;
+    final watermarkBrand = brand;
 
     return ClipRRect(
       borderRadius: radius,
@@ -77,7 +77,7 @@ class BrandedVaultHeader extends StatelessWidget {
           children: [
             // (b) WATERMARK del logo, tenue, a la derecha. Recortado por el
             // ClipRRect del header. Degrada sin watermark si no hay asset.
-            if (asset != null)
+            if (watermarkBrand != null)
               Positioned(
                 top: -8,
                 right: -16,
@@ -85,7 +85,11 @@ class BrandedVaultHeader extends StatelessWidget {
                 child: IgnorePointer(
                   child: Opacity(
                     opacity: 0.14,
-                    child: _Watermark(asset: asset),
+                    child: BrandSymbol(
+                      brand: watermarkBrand,
+                      height: 150,
+                      color: onBrand,
+                    ),
                   ),
                 ),
               ),
@@ -178,8 +182,9 @@ class BrandedVaultHeader extends StatelessWidget {
   /// `BankBrand.gradient` — del color pleno a una versión más oscura.
   LinearGradient _fallbackGradient(Color base) {
     final hsl = HSLColor.fromColor(base);
-    final darker =
-        hsl.withLightness((hsl.lightness - 0.14).clamp(0.0, 1.0)).toColor();
+    final darker = hsl
+        .withLightness((hsl.lightness - 0.14).clamp(0.0, 1.0))
+        .toColor();
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
@@ -211,20 +216,23 @@ class _LogoChip extends StatelessWidget {
     // que cualquier otro logo se lea sobre el gradiente de color del header.
     final chipColor =
         BankAvatar.chipBackgroundColorFor(brand?.id, isDark: isDark) ??
-            BankAvatar.darkLogoChipColor;
-    final asset = brand?.asset;
+        BankAvatar.darkLogoChipColor;
+    final b = brand;
 
     Widget content;
-    if (asset != null) {
-      final isSvg = asset.toLowerCase().endsWith('.svg');
-      content = isSvg
-          ? SvgPicture.asset(asset, fit: BoxFit.contain)
-          : Image.asset(asset, fit: BoxFit.contain);
+    if (b != null && (b.asset != null || b.icon != null)) {
+      // Logo (los monocromos se tiñen con el color legible de la marca sobre
+      // el chip claro) o icono.
+      content = BrandSymbol(
+        brand: b,
+        height: _size - 2 * AppSpacing.sm,
+        color: b.accent,
+      );
     } else {
       content = Text(
-        monogramFor(name),
+        b?.monogramText ?? monogramFor(name),
         style: TextStyle(
-          color: brand?.accent ?? fallbackColorFor(name),
+          color: b?.accent ?? fallbackColorFor(name),
           fontWeight: FontWeight.w800,
           fontSize: 18,
         ),
@@ -238,27 +246,6 @@ class _LogoChip extends StatelessWidget {
       decoration: BoxDecoration(color: chipColor, borderRadius: radius),
       alignment: Alignment.center,
       child: content,
-    );
-  }
-}
-
-/// Logo grande y tenue usado como marca de agua del header. SVG/PNG ramifican
-/// por extensión; la altura fija mantiene un tamaño consistente entre símbolos
-/// y wordmarks.
-class _Watermark extends StatelessWidget {
-  final String asset;
-
-  const _Watermark({required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    const double logoHeight = 150;
-    final isSvg = asset.toLowerCase().endsWith('.svg');
-    return SizedBox(
-      height: logoHeight,
-      child: isSvg
-          ? SvgPicture.asset(asset, fit: BoxFit.contain)
-          : Image.asset(asset, fit: BoxFit.contain),
     );
   }
 }

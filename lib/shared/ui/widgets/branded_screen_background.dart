@@ -3,7 +3,7 @@ import 'package:finanzapp_v2/core/branding/brand_fallback.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/shared/ui/widgets/bank_avatar.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:finanzapp_v2/shared/ui/widgets/brand_symbol.dart';
 
 /// Backdrop de marca para una PANTALLA completa (bóveda "Bóveda: `banco`").
 /// Mantiene la identidad del banco al ENTRAR a la cuenta — sutil, "le da vida"
@@ -47,8 +47,8 @@ class BrandedScreenBackground extends StatelessWidget {
     final washColor = context.stateFill(
       BankAvatar.accentFor(name) ?? fallbackColorFor(name),
     );
-    final brand = detectBrand(name);
-    final asset = showLogo ? brand?.asset : null;
+    final brand = showLogo ? detectBrand(name) : null;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Stack(
       children: [
@@ -69,41 +69,24 @@ class BrandedScreenBackground extends StatelessWidget {
         ),
         // (b) Capa 1: watermark del logo en la ZONA SUPERIOR (header). Tenue y
         // sin interceptar gestos. Degrada sin watermark si no hay asset.
-        if (asset != null)
+        if (brand != null)
           Positioned(
             top: 8,
             right: 12,
             child: IgnorePointer(
               child: Opacity(
                 opacity: 0.06,
-                child: _Watermark(asset: asset),
+                child: BrandSymbol(
+                  brand: brand,
+                  height: 160,
+                  color: brand.watermarkColor(isDark: isDark),
+                ),
               ),
             ),
           ),
         // (c) Capa 2: contenido por encima.
         child,
       ],
-    );
-  }
-}
-
-/// Logo tenue usado como marca de agua de PANTALLA, en la zona superior. SVG y
-/// PNG ramifican por extensión; la altura fija (grande) mantiene un tamaño
-/// consistente entre símbolos (cuadrados) y wordmarks (anchos).
-class _Watermark extends StatelessWidget {
-  final String asset;
-
-  const _Watermark({required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    const double logoHeight = 160;
-    final isSvg = asset.toLowerCase().endsWith('.svg');
-    return SizedBox(
-      height: logoHeight,
-      child: isSvg
-          ? SvgPicture.asset(asset, fit: BoxFit.contain)
-          : Image.asset(asset, fit: BoxFit.contain),
     );
   }
 }

@@ -2,9 +2,8 @@ import 'package:finanzapp_v2/core/branding/bank_brands.dart';
 import 'package:finanzapp_v2/core/branding/brand_fallback.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
-import 'package:finanzapp_v2/shared/ui/widgets/bank_avatar.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:finanzapp_v2/shared/ui/widgets/brand_symbol.dart';
 
 /// Superficie de tarjeta de cuenta con identidad de marca (SDD #8, Fase 2 —
 /// Diseño A). Envuelve el contenido del tile (el `Row`) con:
@@ -19,28 +18,33 @@ import 'package:flutter_svg/flutter_svg.dart';
 ///    la watermark lleguen al borde de la tarjeta).
 ///
 /// El recorte lo aporta este widget (ClipRRect propio) para no tocar AppCard.
-/// Si la marca es desconocida o no tiene asset, degrada a solo wash + child
-/// (sin watermark), sin romper.
+/// Toda marca mapeada dibuja watermark: logo, icono o monograma grande (marcas
+/// sin archivo). Si la marca es desconocida degrada a solo wash + child.
 class BrandedAccountSurface extends StatelessWidget {
   final String name;
   final Widget child;
   final EdgeInsets? padding;
+
+  /// Tipo de cuenta ('cash', 'savings'...). Solo se usa como fallback: una
+  /// cuenta 'cash' sin marca por nombre se pinta con la marca de efectivo.
+  final String? type;
 
   const BrandedAccountSurface({
     super.key,
     required this.name,
     required this.child,
     this.padding,
+    this.type,
   });
 
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(AppSpacing.cardRadius);
+    final brand = resolveBrand(name, type: type);
     final washColor = context.stateFill(
-      BankAvatar.accentFor(name) ?? fallbackColorFor(name),
+      brand?.primary ?? fallbackColorFor(name),
     );
-    final brand = detectBrand(name);
-    final asset = brand?.asset;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ClipRRect(
       borderRadius: radius,
@@ -60,13 +64,18 @@ class BrandedAccountSurface extends StatelessWidget {
           ),
           // Capa 1: watermark del logo CENTRADA en el espacio vacío (no sobre
           // el saldo de la derecha). Tenue y recortada por el ClipRRect.
-          if (asset != null)
+          if (brand != null)
             Positioned.fill(
               child: IgnorePointer(
                 child: Center(
                   child: Opacity(
+                    key: const ValueKey('brand-watermark'),
                     opacity: 0.08,
-                    child: _Watermark(asset: asset),
+                    child: BrandSymbol(
+                      brand: brand,
+                      height: 46,
+                      color: brand.watermarkColor(isDark: isDark),
+                    ),
                   ),
                 ),
               ),
@@ -78,27 +87,6 @@ class BrandedAccountSurface extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Logo tenue usado como marca de agua, CENTRADO en la tarjeta. SVG y PNG
-/// ramifican por extensión; la altura fija mantiene un tamaño consistente entre
-/// símbolos (cuadrados) y wordmarks (anchos), recortado por el ClipRRect.
-class _Watermark extends StatelessWidget {
-  final String asset;
-
-  const _Watermark({required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    const double logoHeight = 46;
-    final isSvg = asset.toLowerCase().endsWith('.svg');
-    return SizedBox(
-      height: logoHeight,
-      child: isSvg
-          ? SvgPicture.asset(asset, fit: BoxFit.contain)
-          : Image.asset(asset, fit: BoxFit.contain),
     );
   }
 }

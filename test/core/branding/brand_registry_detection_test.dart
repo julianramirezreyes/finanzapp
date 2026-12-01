@@ -160,16 +160,22 @@ void main() {
     test('todos los aliases ya están normalizados', () {
       for (final b in kBankBrands) {
         for (final m in b.matchers) {
-          expect(m.alias, normalizeBrandText(m.alias),
-              reason: '${b.id}: alias "${m.alias}" no normalizado');
+          expect(
+            m.alias,
+            normalizeBrandText(m.alias),
+            reason: '${b.id}: alias "${m.alias}" no normalizado',
+          );
         }
       }
     });
 
     test('todas las marcas con matchers detectan su propio displayName', () {
       for (final b in kBankBrands) {
-        expect(detectBrand(b.displayName)?.id, b.id,
-            reason: 'displayName de ${b.id} no se detecta a sí mismo');
+        expect(
+          detectBrand(b.displayName)?.id,
+          b.id,
+          reason: 'displayName de ${b.id} no se detecta a sí mismo',
+        );
       }
     });
 

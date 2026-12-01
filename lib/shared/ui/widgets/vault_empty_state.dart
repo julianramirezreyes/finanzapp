@@ -1,6 +1,6 @@
 import 'package:finanzapp_v2/core/branding/bank_brands.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:finanzapp_v2/shared/ui/widgets/brand_symbol.dart';
 
 import 'empty_state.dart';
 
@@ -36,7 +36,6 @@ class VaultEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brand = detectBrand(accountName);
-    final asset = brand?.asset;
 
     final emptyState = EmptyState(
       icon: Icons.lock_outline,
@@ -47,9 +46,9 @@ class VaultEmptyState extends StatelessWidget {
     );
 
     // Sin marca/asset -> degrada: solo el EmptyState, sin watermark.
-    if (asset == null) return emptyState;
+    if (brand == null) return emptyState;
 
-    final isSvg = asset.toLowerCase().endsWith('.svg');
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Stack(
       alignment: Alignment.center,
@@ -61,11 +60,10 @@ class VaultEmptyState extends StatelessWidget {
             child: Center(
               child: Opacity(
                 opacity: _watermarkOpacity,
-                child: SizedBox(
+                child: BrandSymbol(
+                  brand: brand,
                   height: _watermarkHeight,
-                  child: isSvg
-                      ? SvgPicture.asset(asset, fit: BoxFit.contain)
-                      : Image.asset(asset, fit: BoxFit.contain),
+                  color: brand.watermarkColor(isDark: isDark),
                 ),
               ),
             ),

@@ -68,6 +68,7 @@ class AccountTile extends StatelessWidget {
       onLongPress: onLongPress,
       child: BrandedAccountSurface(
         name: name,
+        type: type,
         padding: const EdgeInsets.all(AppSpacing.md),
         child: Row(
           children: [

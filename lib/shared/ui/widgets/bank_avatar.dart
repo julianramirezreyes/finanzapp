@@ -1,9 +1,10 @@
+import 'package:finanzapp_v2/core/branding/bank_brand.dart';
 import 'package:finanzapp_v2/core/branding/bank_brands.dart';
 import 'package:finanzapp_v2/core/branding/brand_fallback.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:finanzapp_v2/shared/ui/widgets/brand_symbol.dart';
 
 /// Avatar de identidad de marca para la lista de cuentas (SDD #8, Fase 2).
 ///
@@ -18,8 +19,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 ///       garantizado (casi negro) en ambos temas, porque sobre un chip
 ///       claro/blanco DESAPARECÍAN (ej. el verde brillante de Trii);
 ///     - el resto (contraste medio) -> chip neutro dark-safe (`subtleFill`).
-/// - Marca conocida SIN asset -> contenedor con el gradiente de marca y el
-///   monograma en BLANCO (comportamiento de Fase 1, conservado para regresión).
+/// - Logo monocromo (`tintLogo`, Simple Icons) -> chip del color de marca con el
+///   logo TEÑIDO: blanco sobre marcas oscuras, casi negro sobre claras
+///   (luminancia de `BankBrand.glyphColor`).
+/// - Marca conocida SIN asset -> gradiente de marca con su icono o monograma
+///   (blanco u oscuro según luminancia). Cuentas `cash` sin marca -> efectivo.
 /// - Marca desconocida -> contenedor con el color estable por hash a baja
 ///   opacidad y el monograma en ese mismo color (legible en ambos brillos).
 /// - Nombre vacío -> icono por `type` (preserva el comportamiento previo del
@@ -99,13 +103,24 @@ class BankAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final brand = detectBrand(name);
+    final brand = resolveBrand(name, type: type);
     final radius = BorderRadius.circular(AppSpacing.buttonRadius);
 
     if (brand != null && brand.asset != null) {
       final isDark = Theme.of(context).brightness == Brightness.dark;
+      if (brand.tintLogo) {
+        // Logo monocromo: chip del color de marca + glifo con contraste
+        // (blanco sobre marcas oscuras, casi negro sobre amarillo/lima).
+        return _LogoChip(
+          brand: brand,
+          forcedChipColor: brand.primary,
+          tint: brand.glyphColor,
+          size: size,
+          radius: radius,
+        );
+      }
       return _LogoChip(
-        asset: brand.asset!,
+        brand: brand,
         forcedChipColor: chipBackgroundColorFor(brand.id, isDark: isDark),
         size: size,
         radius: radius,
@@ -113,7 +128,8 @@ class BankAvatar extends StatelessWidget {
     }
 
     if (brand != null) {
-      // Marca conocida sin asset: monograma blanco sobre el gradiente de marca.
+      // Marca conocida sin asset: icono o monograma con contraste sobre el
+      // gradiente de marca.
       return Container(
         width: size,
         height: size,
@@ -122,14 +138,20 @@ class BankAvatar extends StatelessWidget {
           borderRadius: radius,
         ),
         alignment: Alignment.center,
-        child: Text(
-          monogramFor(brand.displayName),
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 16,
-          ),
-        ),
+        child: brand.icon != null
+            ? Icon(
+                brand.icon,
+                color: brand.glyphColor,
+                size: AppSpacing.iconSizeMedium,
+              )
+            : Text(
+                brand.monogramText,
+                style: TextStyle(
+                  color: brand.glyphColor,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
+              ),
       );
     }
 
@@ -160,7 +182,8 @@ class BankAvatar extends StatelessWidget {
 
   /// Acento de marca para detalles sutiles del tile (barra/borde). Devuelve el
   /// `primary` de la marca detectada, o null si es desconocida.
-  static Color? accentFor(String name) => detectBrand(name)?.primary;
+  static Color? accentFor(String name, {String? type}) =>
+      resolveBrand(name, type: type)?.primary;
 }
 
 /// Chip que pinta el logo oficial de una marca con padding interno. El color de
@@ -168,14 +191,18 @@ class BankAvatar extends StatelessWidget {
 /// claro; logo claro -> chip oscuro) se usa; si es null, cae al chip neutro
 /// dark-safe (`subtleFill`).
 class _LogoChip extends StatelessWidget {
-  final String asset;
+  final BankBrand brand;
   final Color? forcedChipColor;
+
+  /// Color de teñido para logos monocromos; null en logos a color.
+  final Color? tint;
   final double size;
   final BorderRadius radius;
 
   const _LogoChip({
-    required this.asset,
+    required this.brand,
     required this.forcedChipColor,
+    this.tint,
     required this.size,
     required this.radius,
   });
@@ -186,17 +213,17 @@ class _LogoChip extends StatelessWidget {
     // el logo nunca se pierda. Resto -> chip neutro dark-safe.
     final chipColor = forcedChipColor ?? context.subtleFill();
 
-    final isSvg = asset.toLowerCase().endsWith('.svg');
-
     return Container(
       width: size,
       height: size,
       padding: const EdgeInsets.all(AppSpacing.sm),
       decoration: BoxDecoration(color: chipColor, borderRadius: radius),
       alignment: Alignment.center,
-      child: isSvg
-          ? SvgPicture.asset(asset, fit: BoxFit.contain)
-          : Image.asset(asset, fit: BoxFit.contain),
+      child: BrandSymbol(
+        brand: brand,
+        height: size - 2 * AppSpacing.sm,
+        color: tint ?? brand.primary,
+      ),
     );
   }
 }
