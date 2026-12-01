@@ -9,7 +9,7 @@
 -- ONE row), validation, spoofed identity, household active member vs outsider / pending / removed (AUTHORIZATION
 -- DELTA: Go had no membership check), anon denial and SECURITY DEFINER discipline.
 begin;
-select plan(73);
+select plan(76);
 
 create function public.fz_tid(s text) returns uuid language sql immutable as
 $$ select ('00000000-0000-0000-0000-0000000012' || s)::uuid $$;
@@ -39,7 +39,7 @@ select is((select array_agg(column_name::text order by column_name)
             where table_schema = 'public' and table_name = 'finanzapp_budget_configs'
               and grantee = 'authenticated' and privilege_type = 'SELECT'),
   array['custom_split_a', 'custom_split_b', 'household_id', 'id', 'income_a', 'income_b', 'pct_expense',
-        'pct_investment', 'pct_savings', 'personal_income', 'split_method', 'updated_at', 'user_id'],
+        'pct_investment', 'pct_personal', 'pct_savings', 'personal_income', 'split_method', 'updated_at', 'user_id'],
   'authenticated has column-level SELECT on every config column');
 
 select ok(not has_any_column_privilege('authenticated', 'public.finanzapp_budget_configs', 'insert,update')
@@ -153,6 +153,14 @@ insert into fz_res select 'omitted', public.fz_upsert_budget_config(
   '{"pct_expense":50,"pct_savings":30,"pct_investment":20,"split_method":"proportional"}');
 select is((select (v ->> 'custom_split_a')::numeric || '/' || (v ->> 'custom_split_b') || '/' || (v ->> 'income_a') from fz_res where k = 'omitted'),
   '0.0000/0.0000/0.00', 'omitted numeric fields are stored as zero (Go zero values)');
+select is((select v ->> 'pct_personal' from fz_res where k = 'omitted'), '0',
+  'an omitted personal percentage is stored as zero, so 50/30/20 still sums to 100');
+select throws_ok($$ select public.fz_upsert_budget_config('{"pct_expense":40,"pct_savings":20,"pct_investment":20,"pct_personal":10,"split_method":"equal"}') $$,
+  'FZ400', null, 'four percentages summing to 90 are rejected with FZ400');
+insert into fz_res select 'personal_share', public.fz_upsert_budget_config(
+  '{"pct_expense":40,"pct_savings":20,"pct_investment":20,"pct_personal":20,"split_method":"equal"}');
+select is((select (v ->> 'pct_expense') || '/' || (v ->> 'pct_savings') || '/' || (v ->> 'pct_investment') || '/' || (v ->> 'pct_personal') from fz_res where k = 'personal_share'),
+  '40/20/20/20', 'reserving a personal share is stored when the four percentages sum to 100');
 select throws_ok($$ select public.fz_upsert_budget_config('{"pct_expense":50,"pct_savings":30,"pct_investment":20,"split_method":"equal","income_a":1000000000000000}') $$,
   'FZ400', null, 'an income beyond numeric(15,2) is FZ400');
 select throws_ok($$ select public.fz_upsert_budget_config('[1]') $$, 'FZ400', null, 'a non-object payload is FZ400');
