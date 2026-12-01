@@ -99,6 +99,7 @@ void main() {
         )).overrideWith(
           (ref) async => fakePersonalConfig(personalIncome: 1000000),
         ),
+        personalIncomesOverride(seedAmount: 1000000),
         // Errors -> budgetsListProvider(null).valueOrNull stays null, exercising
         // the loading/error fallback (ADR-3). An error (rather than a
         // perpetually-loading future) keeps both tabs' `error:` branches

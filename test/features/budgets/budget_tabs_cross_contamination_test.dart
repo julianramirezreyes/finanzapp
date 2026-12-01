@@ -1,4 +1,5 @@
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
+import 'package:finanzapp_v2/features/budgets/domain/personal_income.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/household_budget_tab.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/personal_budget_tab.dart';
 import 'package:finanzapp_v2/features/household/data/household_provider.dart';
@@ -28,9 +29,13 @@ void main() {
     (tester) async {
       final household = fakeHousehold();
 
-      // Personal: income 1,000,000 @ 50/30/20 -> Gastos cap 500,000.
+      // Personal plan = disponible + named incomes, not the old single field.
+      // Household incomes 1,000,000 + 1,000,000, user A, one household quota
+      // of 222,222 -> share 111,111, disponible 888,889. Extra 111,111 makes
+      // the personal plan 1,000,000 again, so the caps below stay 500,000.
+      // personalIncome on the config is 0: the tab must not read it.
       final personalConfig = fakePersonalConfig(
-        personalIncome: 1000000,
+        personalIncome: 0,
         pctExpense: 50,
         pctSavings: 30,
         pctInvestment: 20,
@@ -43,8 +48,8 @@ void main() {
       // Deliberately distinguishable from Personal's totals above.
       final householdConfig = fakeHouseholdConfig(
         householdId: household.id,
-        incomeA: 1200000,
-        incomeB: 800000,
+        incomeA: 1000000,
+        incomeB: 1000000,
         pctExpense: 50,
         pctSavings: 30,
         pctInvestment: 20,
@@ -56,6 +61,11 @@ void main() {
       final overrides = <Override>[
         userProvider.overrideWithValue(fakeUser(id: household.userAId)),
         householdProvider.overrideWith((ref) async => household),
+        personalIncomesOverride(
+          incomes: const [
+            PersonalIncome(id: 'extra', name: 'Negocio', amount: 111111),
+          ],
+        ),
         ...personalBudgetOverrides(
           config: personalConfig,
           budgets: personalBudgets,
@@ -89,26 +99,16 @@ void main() {
         find.text('${_currency.format(111111)} / ${_currency.format(1000000)}'),
         findsOneWidget,
       );
-      // Personal's own chip shows ONLY its own allocation (111,111 / 500,000).
-      expect(
-        find.text(
-          'Presup: ${_currency.format(111111)} / ${_currency.format(500000)}',
-        ),
-        findsOneWidget,
-      );
+      // Personal's own card shows ONLY its own allocation (111,111).
+      expect(find.text(_currency.format(111111)), findsOneWidget);
 
       // Hogar's own row shows ONLY its own totals (222,222 / 2,000,000).
       expect(
         find.text('${_currency.format(222222)} / ${_currency.format(2000000)}'),
         findsOneWidget,
       );
-      // Hogar's own chip shows ONLY its own allocation (222,222 / 1,000,000).
-      expect(
-        find.text(
-          'Presup: ${_currency.format(222222)} / ${_currency.format(1000000)}',
-        ),
-        findsOneWidget,
-      );
+      // Hogar's own card shows ONLY its own allocation (222,222).
+      expect(find.text(_currency.format(222222)), findsOneWidget);
 
       // Cross-contamination guard: neither tab shows the OTHER's totals.
       expect(
@@ -117,18 +117,6 @@ void main() {
       );
       expect(
         find.text('${_currency.format(111111)} / ${_currency.format(2000000)}'),
-        findsNothing,
-      );
-      expect(
-        find.text(
-          'Presup: ${_currency.format(222222)} / ${_currency.format(500000)}',
-        ),
-        findsNothing,
-      );
-      expect(
-        find.text(
-          'Presup: ${_currency.format(111111)} / ${_currency.format(1000000)}',
-        ),
         findsNothing,
       );
     },

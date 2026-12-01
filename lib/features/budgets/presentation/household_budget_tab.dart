@@ -8,6 +8,7 @@ import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/widgets/budget_card.dart';
+import 'package:finanzapp_v2/features/budgets/presentation/widgets/plan_category_card.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/widgets/budget_form_dialog.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/budget_allocation.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/budget_consumption.dart';
@@ -15,6 +16,7 @@ import 'package:finanzapp_v2/features/budgets/presentation/budget_history_screen
 import 'package:finanzapp_v2/features/budgets/presentation/helpers/confirm_delete_budget.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/reorder_budgets_action.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:intl/intl.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
@@ -36,6 +38,7 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
   double _pctExpense = 50;
   double _pctSavings = 30;
   double _pctInvestment = 20;
+  double _pctPersonal = 0;
   bool _isInit = false;
   List<Budget>? _confirmedBudgets;
   List<String>? _optimisticOrderIds;
@@ -156,13 +159,16 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
   }) {
     if (_isInit) return;
     final isUserA = currentUserId == householdUserAId;
-    _incomeAController.text = (isUserA ? config.incomeA : config.incomeB)
-        .toStringAsFixed(0);
-    _incomeBController.text = (isUserA ? config.incomeB : config.incomeA)
-        .toStringAsFixed(0);
+    _incomeAController.text = formatCopValue(
+      isUserA ? config.incomeA : config.incomeB,
+    );
+    _incomeBController.text = formatCopValue(
+      isUserA ? config.incomeB : config.incomeA,
+    );
     _pctExpense = config.pctExpense.toDouble();
     _pctSavings = config.pctSavings.toDouble();
     _pctInvestment = config.pctInvestment.toDouble();
+    _pctPersonal = config.pctPersonal.toDouble();
     _isInit = true;
   }
 
@@ -172,16 +178,22 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
     required String currentUserId,
     required String householdUserAId,
   }) async {
-    final myIncome = double.tryParse(_incomeAController.text) ?? 0;
+    final mine = parseCopInput(_incomeAController.text) ?? 0;
+    final partner = parseCopInput(_incomeBController.text) ?? 0;
     final isUserA = currentUserId == householdUserAId;
     final newConfig = BudgetConfig(
       id: '',
       householdId: householdId,
-      incomeA: isUserA ? myIncome : existingConfig.incomeA,
-      incomeB: isUserA ? existingConfig.incomeB : myIncome,
+      incomeA: isUserA ? mine : partner,
+      incomeB: isUserA ? partner : mine,
       pctExpense: _pctExpense.round(),
       pctSavings: _pctSavings.round(),
       pctInvestment: _pctInvestment.round(),
+      pctPersonal: _pctPersonal.round(),
+      splitMethod: existingConfig.splitMethod,
+      customSplitA: existingConfig.customSplitA,
+      customSplitB: existingConfig.customSplitB,
+      personalIncome: existingConfig.personalIncome,
       updatedAt: DateTime.now(),
     );
     try {
@@ -227,10 +239,11 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
               householdUserAId: household.userAId,
             );
 
-            final incomeA = double.tryParse(_incomeAController.text) ?? 0;
-            final incomeB = double.tryParse(_incomeBController.text) ?? 0;
+            final incomeA = parseCopInput(_incomeAController.text) ?? 0;
+            final incomeB = parseCopInput(_incomeBController.text) ?? 0;
             final totalIncome = incomeA + incomeB;
-            final totalPct = _pctExpense + _pctSavings + _pctInvestment;
+            final totalPct =
+                _pctExpense + _pctSavings + _pctInvestment + _pctPersonal;
             final isInvalid = totalPct != 100;
             final currency = NumberFormat.currency(
               symbol: '\$',
@@ -259,6 +272,7 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
                               child: TextField(
                                 controller: _incomeAController,
                                 keyboardType: TextInputType.number,
+                                inputFormatters: const [CopAmountFormatter()],
                                 decoration: InputDecoration(
                                   labelText: 'Tu Ingreso',
                                   prefixIcon: const Icon(Icons.person_outline),
@@ -276,6 +290,7 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
                               child: TextField(
                                 controller: _incomeBController,
                                 keyboardType: TextInputType.number,
+                                inputFormatters: const [CopAmountFormatter()],
                                 decoration: InputDecoration(
                                   labelText: 'Ingreso Pareja',
                                   prefixIcon: const Icon(Icons.person_outline),
@@ -400,6 +415,21 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
                           totalIncome * (_pctInvestment / 100),
                           currency,
                         ),
+                        _buildSlider(
+                          'Personal',
+                          _pctPersonal,
+                          AppColors.primary,
+                          (v) {
+                            setState(() => _pctPersonal = v);
+                          },
+                          totalIncome * (_pctPersonal / 100),
+                          currency,
+                        ),
+                        Text(
+                          'De cada ingreso, este porcentaje queda para los gastos personales.',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: AppColors.textSecondary),
+                        ),
                         const SizedBox(height: AppSpacing.lg),
                         SizedBox(
                           width: double.infinity,
@@ -500,6 +530,9 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
     final expenseAmt = totalIncome * (_pctExpense / 100);
     final savingAmt = totalIncome * (_pctSavings / 100);
     final investAmt = totalIncome * (_pctInvestment / 100);
+    final personalAmt = totalIncome * (_pctPersonal / 100);
+    final mine = parseCopInput(_incomeAController.text) ?? 0;
+    final partnerIncome = parseCopInput(_incomeBController.text) ?? 0;
 
     final budgetsAsync = ref.watch(budgetsListProvider(householdId));
 
@@ -510,6 +543,8 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
         // It is NOT split by myRatio/partnerRatio: those describe planned
         // contribution, not executed spend (R3). The colored top bar still shows
         // the plan per type (expenseAmt/savingAmt/investAmt = income × pct).
+        // Personal is each person's own money, not household consumption, so it
+        // stays out of Gastado vs Plan and Presupuestado vs Plan.
         final totalBudgeted = expenseAmt + savingAmt + investAmt;
         final summary = summarizeBudgetConsumption(
           budgets: budgets,
@@ -591,6 +626,23 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
                             child: Center(
                               child: Text(
                                 currency.format(investAmt),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (_pctPersonal > 0)
+                        Expanded(
+                          flex: _pctPersonal.round(),
+                          child: Container(
+                            color: AppColors.primary,
+                            child: Center(
+                              child: Text(
+                                currency.format(personalAmt),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 10,
@@ -690,42 +742,38 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
               const SizedBox(height: AppSpacing.sm),
               _buildAllocationRow(allocationSummary, currency),
               const SizedBox(height: AppSpacing.md),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildConsumedChip(
-                    'Gastos',
-                    consumedExpense,
-                    expenseAmt,
-                    AppColors.expense,
-                    currency,
-                    allocated: allocationSummary.allocatedExpense,
-                    allocatedCap: allocationSummary.expensePlan,
-                    isAllocationOver: allocationSummary.isExpenseOver,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  _buildConsumedChip(
-                    'Ahorro',
-                    consumedSaving,
-                    savingAmt,
-                    AppColors.savings,
-                    currency,
-                    allocated: allocationSummary.allocatedSaving,
-                    allocatedCap: allocationSummary.savingPlan,
-                    isAllocationOver: allocationSummary.isSavingOver,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  _buildConsumedChip(
-                    'Inversión',
-                    consumedInvestment,
-                    investAmt,
-                    AppColors.investment,
-                    currency,
-                    allocated: allocationSummary.allocatedInvestment,
-                    allocatedCap: allocationSummary.investPlan,
-                    isAllocationOver: allocationSummary.isInvestmentOver,
-                  ),
-                ],
+              PlanCategoryCard(
+                label: 'Gastos',
+                color: AppColors.expense,
+                plan: expenseAmt,
+                assigned: allocationSummary.allocatedExpense,
+                spent: consumedExpense,
+                format: currency,
+                assignedOver: allocationSummary.isExpenseOver,
+              ),
+              PlanCategoryCard(
+                label: 'Ahorro',
+                color: AppColors.savings,
+                plan: savingAmt,
+                assigned: allocationSummary.allocatedSaving,
+                spent: consumedSaving,
+                format: currency,
+                assignedOver: allocationSummary.isSavingOver,
+              ),
+              PlanCategoryCard(
+                label: 'Inversión',
+                color: AppColors.investment,
+                plan: investAmt,
+                assigned: allocationSummary.allocatedInvestment,
+                spent: consumedInvestment,
+                format: currency,
+                assignedOver: allocationSummary.isInvestmentOver,
+              ),
+              HouseholdPersonalShare(
+                percent: _pctPersonal.round(),
+                mine: mine * _pctPersonal / 100,
+                partner: partnerIncome * _pctPersonal / 100,
+                format: currency,
               ),
             ],
           ),
@@ -777,74 +825,6 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
     );
   }
 
-  Widget _buildConsumedChip(
-    String label,
-    double consumed,
-    double budgeted,
-    Color color,
-    NumberFormat currency, {
-    required double allocated,
-    required double allocatedCap,
-    required bool isAllocationOver,
-  }) {
-    // R3: household consumption is the TOTAL aggregate; it is not split by
-    // contribution ratio (that describes planned aporte, not executed spend).
-    final isOver = consumed > budgeted && budgeted > 0;
-    final allocationToneColor = isAllocationOver
-        ? AppColors.expense
-        : AppColors.textSecondary;
-    return Expanded(
-      flex: 1,
-      child: Container(
-        padding: const EdgeInsets.all(AppSpacing.xs),
-        decoration: BoxDecoration(
-          color: isOver
-              ? AppColors.expense.withValues(alpha: 0.1)
-              : color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(AppSpacing.xs),
-          border: Border.all(
-            color: isOver ? AppColors.expense : color,
-            width: 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: AppTypography.labelSmall.copyWith(
-                color: isOver ? AppColors.expense : color,
-                fontSize: 10,
-              ),
-            ),
-            Text(
-              currency.format(consumed),
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: isOver ? AppColors.expense : color,
-              ),
-            ),
-            Text(
-              'de ${currency.format(budgeted)}',
-              style: TextStyle(fontSize: 9, color: AppColors.textMuted),
-            ),
-            Text(
-              'Presup: ${currency.format(allocated)} / ${currency.format(allocatedCap)}',
-              style: AppTypography.captionSmall.copyWith(
-                fontWeight: isAllocationOver
-                    ? FontWeight.w600
-                    : FontWeight.normal,
-                color: allocationToneColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildGoalsSection(
     BuildContext context,
     WidgetRef ref,
@@ -856,8 +836,8 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
       next.whenData(_acceptCanonicalBudgets);
     });
 
-    final incomeA = double.tryParse(_incomeAController.text) ?? 0;
-    final incomeB = double.tryParse(_incomeBController.text) ?? 0;
+    final incomeA = parseCopInput(_incomeAController.text) ?? 0;
+    final incomeB = parseCopInput(_incomeBController.text) ?? 0;
     final totalIncome = incomeA + incomeB;
     final splitRatio = totalIncome > 0 ? incomeA / totalIncome : 0.5;
 
@@ -1006,8 +986,8 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
     final budgets = ref.read(budgetsListProvider(householdId)).valueOrNull;
     if (budgets == null) return null;
 
-    final incomeA = double.tryParse(_incomeAController.text) ?? 0;
-    final incomeB = double.tryParse(_incomeBController.text) ?? 0;
+    final incomeA = parseCopInput(_incomeAController.text) ?? 0;
+    final incomeB = parseCopInput(_incomeBController.text) ?? 0;
     final totalIncome = incomeA + incomeB;
     final planCapByType = <String, double>{
       'expense': totalIncome * (_pctExpense / 100),

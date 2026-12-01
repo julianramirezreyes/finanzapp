@@ -24,6 +24,7 @@ Map<String, dynamic> _row({String? householdId, String? userId = _uid}) => {
   'pct_expense': 50,
   'pct_savings': 30,
   'pct_investment': 20,
+  'pct_personal': 0,
   'split_method': 'proportional',
   'custom_split_a': 0.5,
   'custom_split_b': 0.5,
@@ -124,6 +125,7 @@ void main() {
       expect(p['pct_expense'], 50);
       expect(p['pct_savings'], 30);
       expect(p['pct_investment'], 20);
+      expect(p['pct_personal'], 0);
       expect(p['split_method'], 'proportional');
       expect(p.containsKey('id'), isFalse);
       expect(saved.id, 'cfg-1');

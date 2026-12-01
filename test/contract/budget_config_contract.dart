@@ -49,6 +49,7 @@ Map<String, dynamic> configWireJson(BudgetConfig c) => {
   'pct_expense': c.pctExpense,
   'pct_savings': c.pctSavings,
   'pct_investment': c.pctInvestment,
+  'pct_personal': c.pctPersonal,
   'split_method': c.splitMethod,
   'custom_split_a': c.customSplitA,
   'custom_split_b': c.customSplitB,

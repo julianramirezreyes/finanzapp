@@ -2,12 +2,16 @@ import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
+import 'package:finanzapp_v2/features/budgets/data/personal_income_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget_config.dart';
+import 'package:finanzapp_v2/features/budgets/domain/personal_plan.dart';
 import 'package:finanzapp_v2/features/household/data/household_provider.dart';
+import 'package:finanzapp_v2/features/household/domain/household.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/widgets/budget_card.dart';
+import 'package:finanzapp_v2/features/budgets/presentation/widgets/plan_category_card.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/widgets/budget_form_dialog.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/budget_allocation.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/budget_consumption.dart';
@@ -15,6 +19,7 @@ import 'package:finanzapp_v2/features/budgets/presentation/budget_history_screen
 import 'package:finanzapp_v2/features/budgets/presentation/helpers/confirm_delete_budget.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/reorder_budgets_action.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:intl/intl.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
@@ -31,11 +36,13 @@ class PersonalBudgetTab extends ConsumerStatefulWidget {
 enum _ReorderPhase { idle, saving }
 
 class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
-  final _incomeController = TextEditingController();
   double _pctExpense = 50;
   double _pctSavings = 30;
   double _pctInvestment = 20;
   bool _isInit = false;
+  bool _incomesInit = false;
+  List<_IncomeDraft> _incomeDrafts = [];
+  double _planTotal = 0;
   List<Budget>? _confirmedBudgets;
   List<String>? _optimisticOrderIds;
   _ReorderPhase _reorderPhase = _ReorderPhase.idle;
@@ -43,17 +50,85 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
 
   @override
   void dispose() {
-    _incomeController.dispose();
+    for (final draft in _incomeDrafts) {
+      draft.dispose();
+    }
     super.dispose();
   }
 
   void _initializeValues(BudgetConfig config) {
     if (_isInit) return;
-    _incomeController.text = config.personalIncome.toStringAsFixed(0);
     _pctExpense = config.pctExpense.toDouble();
     _pctSavings = config.pctSavings.toDouble();
     _pctInvestment = config.pctInvestment.toDouble();
     _isInit = true;
+  }
+
+  void _initializeIncomes(List<PersonalIncome> incomes) {
+    if (_incomesInit) return;
+    _incomeDrafts = [
+      for (final income in incomes)
+        _IncomeDraft(
+          id: income.id,
+          name: income.name,
+          amount: _amountText(income.amount),
+        ),
+    ];
+    _incomesInit = true;
+  }
+
+  String _amountText(double amount) => formatCopValue(amount);
+
+  double? _parseAmount(String raw) {
+    if (raw.trim().isEmpty) return 0;
+    return parseCopInput(raw);
+  }
+
+  double _draftTotal() {
+    var sum = 0.0;
+    for (final draft in _incomeDrafts) {
+      sum += _parseAmount(draft.amountController.text) ?? 0;
+    }
+    return sum;
+  }
+
+  void _addIncome() {
+    setState(() {
+      _incomeDrafts = [
+        ..._incomeDrafts,
+        _IncomeDraft(id: '', name: '', amount: ''),
+      ];
+    });
+  }
+
+  void _removeIncome(int index) {
+    final removed = _incomeDrafts[index];
+    setState(() {
+      _incomeDrafts = [..._incomeDrafts]..removeAt(index);
+    });
+    removed.dispose();
+  }
+
+  double _disponibleFor(
+    AsyncValue<Household?> householdAsync,
+    dynamic currentUser,
+  ) {
+    final household = householdAsync.asData?.value;
+    if (household == null || currentUser == null) return 0;
+    final config = ref
+        .watch(
+          budgetConfigProvider((type: 'household', householdId: household.id)),
+        )
+        .asData
+        ?.value;
+    final budgets = ref.watch(budgetsListProvider(household.id)).asData?.value;
+    if (config == null || budgets == null) return 0;
+    return personalDisponible(
+      isUserA: currentUser.id == household.userAId,
+      incomeA: config.incomeA,
+      incomeB: config.incomeB,
+      householdBudgets: budgets,
+    );
   }
 
   bool get _isReordering => _reorderPhase != _ReorderPhase.idle;
@@ -154,7 +229,36 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
   }
 
   Future<void> _saveConfig() async {
-    final income = double.tryParse(_incomeController.text) ?? 0;
+    final cleaned = <PersonalIncome>[];
+    for (final draft in _incomeDrafts) {
+      final name = draft.nameController.text.trim();
+      final raw = draft.amountController.text.trim();
+      if (name.isEmpty && raw.isEmpty) continue;
+      if (name.isEmpty) {
+        _showMessage('Ponle un nombre a cada ingreso');
+        return;
+      }
+      final amount = _parseAmount(raw);
+      if (amount == null || amount < 0) {
+        _showMessage(
+          'El valor de cada ingreso tiene que ser un número positivo',
+        );
+        return;
+      }
+      cleaned.add(
+        PersonalIncome(
+          id: draft.id,
+          name: name,
+          amount: amount,
+          displayOrder: cleaned.length,
+        ),
+      );
+    }
+    final extras = cleaned.fold<double>(
+      0,
+      (sum, income) => sum + income.amount,
+    );
+
     final currentConfig = await ref.read(
       budgetConfigProvider((type: 'personal', householdId: null)).future,
     );
@@ -162,7 +266,7 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
     final newConfig = BudgetConfig(
       id: currentConfig.id,
       userId: currentConfig.userId,
-      personalIncome: income,
+      personalIncome: extras,
       pctExpense: _pctExpense.round(),
       pctSavings: _pctSavings.round(),
       pctInvestment: _pctInvestment.round(),
@@ -170,20 +274,24 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
     );
 
     try {
+      await ref.read(personalIncomeRepositoryProvider).replace(cleaned);
       await ref.read(budgetConfigRepositoryProvider).upsertConfig(newConfig);
+      ref.invalidate(personalIncomesProvider);
       ref.invalidate(budgetConfigProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Configuración Personal Guardada')),
-        );
+        _showMessage('Configuración Personal Guardada');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
+        _showMessage('Error: $e');
       }
     }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -191,6 +299,7 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
     final configAsync = ref.watch(
       budgetConfigProvider((type: 'personal', householdId: null)),
     );
+    final incomesAsync = ref.watch(personalIncomesProvider);
     final currentUser = ref.watch(userProvider);
     final householdAsync = ref.watch(householdProvider);
     final currency = NumberFormat.currency(
@@ -201,8 +310,21 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
 
     return configAsync.when(
       data: (config) {
+        if (!incomesAsync.hasValue) {
+          if (incomesAsync.hasError) {
+            return Center(child: Text('Error: ${incomesAsync.error}'));
+          }
+          return const Center(child: CircularProgressIndicator());
+        }
         _initializeValues(config);
-        final totalIncome = double.tryParse(_incomeController.text) ?? 0;
+        _initializeIncomes(incomesAsync.requireValue);
+        final disponible = _disponibleFor(householdAsync, currentUser);
+        final extras = _draftTotal();
+        final totalIncome = personalPlanTotal(
+          disponible: disponible,
+          extraIncomes: [extras],
+        );
+        _planTotal = totalIncome;
         final totalPct = _pctExpense + _pctSavings + _pctInvestment;
         final isInvalid = totalPct != 100;
 
@@ -242,61 +364,14 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
                 error: (e, s) => const SizedBox.shrink(),
               ),
               const SizedBox(height: AppSpacing.lg),
-              AppCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Tu Ingreso Proyectado',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    TextField(
-                      controller: _incomeController,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'Ingreso Mensual',
-                        prefixIcon: const Icon(Icons.attach_money),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(
-                            AppSpacing.inputRadius,
-                          ),
-                        ),
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      decoration: BoxDecoration(
-                        color: context.stateFill(AppColors.primary),
-                        borderRadius: BorderRadius.circular(
-                          AppSpacing.buttonRadius,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.account_balance_wallet,
-                            color: AppColors.primary,
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Text(
-                            'Total: ${currency.format(totalIncome)}',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  color: AppColors.primary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              _buildExtraIncomesCard(
+                context,
+                currency,
+                config: config,
+                disponible: disponible,
+                extras: extras,
+                totalIncome: totalIncome,
+                showHouseholdShare: householdAsync.asData?.value != null,
               ),
               const SizedBox(height: AppSpacing.lg),
               AppCard(
@@ -397,6 +472,154 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
       },
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, s) => Center(child: Text("Error: $e")),
+    );
+  }
+
+  Widget _buildExtraIncomesCard(
+    BuildContext context,
+    NumberFormat currency, {
+    required BudgetConfig config,
+    required double disponible,
+    required double extras,
+    required double totalIncome,
+    required bool showHouseholdShare,
+  }) {
+    final showPreviousHint = _incomeDrafts.isEmpty && config.personalIncome > 0;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Ingresos por fuera del hogar',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            'Negocios u otros ingresos personales que no entran al hogar.',
+            style: AppTypography.labelSmall.copyWith(
+              color: AppColors.textSecondary,
+            ),
+          ),
+          if (showPreviousHint) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'El ingreso proyectado que tenías guardado era ${currency.format(config.personalIncome)}. Ya no se suma solo: tu plan es el disponible más los ingresos que agregues aquí.',
+              style: AppTypography.labelSmall.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.lg),
+          for (var i = 0; i < _incomeDrafts.length; i++) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _incomeDrafts[i].nameController,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Nombre del ingreso',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.inputRadius,
+                        ),
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _incomeDrafts[i].amountController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: const [CopAmountFormatter()],
+                    decoration: InputDecoration(
+                      labelText: 'Valor',
+                      prefixText: '\$ ',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.inputRadius,
+                        ),
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Quitar',
+                  onPressed: () => _removeIncome(i),
+                  icon: const Icon(Icons.close, color: AppColors.textMuted),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _addIncome,
+              icon: const Icon(Icons.add_circle, size: 20),
+              label: const Text('Agregar ingreso'),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: context.stateFill(AppColors.primary),
+              borderRadius: BorderRadius.circular(AppSpacing.buttonRadius),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.account_balance_wallet,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Flexible(
+                      child: Text(
+                        'Para tu plan: ${currency.format(totalIncome)}',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (showHouseholdShare) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Disponible ${currency.format(disponible)} + estos ingresos ${currency.format(extras)}',
+                    style: AppTypography.labelSmall.copyWith(
+                      color: AppColors.primary,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            'Se guardan con Guardar Configuración.',
+            style: AppTypography.labelSmall.copyWith(
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -646,41 +869,32 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
               const SizedBox(height: AppSpacing.sm),
               _buildAllocationRow(allocationSummary, currency),
               const SizedBox(height: AppSpacing.md),
-              Row(
-                children: [
-                  _buildPersonalConsumedChip(
-                    'Gastos',
-                    consumedExpense,
-                    expenseAmt,
-                    AppColors.expense,
-                    currency,
-                    allocated: allocationSummary.allocatedExpense,
-                    allocatedCap: allocationSummary.expensePlan,
-                    isAllocationOver: allocationSummary.isExpenseOver,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  _buildPersonalConsumedChip(
-                    'Ahorro',
-                    consumedSaving,
-                    savingAmt,
-                    AppColors.savings,
-                    currency,
-                    allocated: allocationSummary.allocatedSaving,
-                    allocatedCap: allocationSummary.savingPlan,
-                    isAllocationOver: allocationSummary.isSavingOver,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  _buildPersonalConsumedChip(
-                    'Inversión',
-                    consumedInvestment,
-                    investAmt,
-                    AppColors.investment,
-                    currency,
-                    allocated: allocationSummary.allocatedInvestment,
-                    allocatedCap: allocationSummary.investPlan,
-                    isAllocationOver: allocationSummary.isInvestmentOver,
-                  ),
-                ],
+              PlanCategoryCard(
+                label: 'Gastos',
+                color: AppColors.expense,
+                plan: expenseAmt,
+                assigned: allocationSummary.allocatedExpense,
+                spent: consumedExpense,
+                format: currency,
+                assignedOver: allocationSummary.isExpenseOver,
+              ),
+              PlanCategoryCard(
+                label: 'Ahorro',
+                color: AppColors.savings,
+                plan: savingAmt,
+                assigned: allocationSummary.allocatedSaving,
+                spent: consumedSaving,
+                format: currency,
+                assignedOver: allocationSummary.isSavingOver,
+              ),
+              PlanCategoryCard(
+                label: 'Inversión',
+                color: AppColors.investment,
+                plan: investAmt,
+                assigned: allocationSummary.allocatedInvestment,
+                spent: consumedInvestment,
+                format: currency,
+                assignedOver: allocationSummary.isInvestmentOver,
               ),
             ],
           ),
@@ -727,72 +941,6 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
           style: AppTypography.labelSmall.copyWith(color: toneColor),
         ),
       ],
-    );
-  }
-
-  Widget _buildPersonalConsumedChip(
-    String label,
-    double consumed,
-    double budgeted,
-    Color color,
-    NumberFormat currency, {
-    required double allocated,
-    required double allocatedCap,
-    required bool isAllocationOver,
-  }) {
-    final isOver = consumed > budgeted && budgeted > 0;
-    final allocationToneColor = isAllocationOver
-        ? AppColors.expense
-        : AppColors.textSecondary;
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: isOver
-              ? AppColors.expense.withValues(alpha: 0.1)
-              : color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(AppSpacing.xs),
-          border: Border.all(
-            color: isOver ? AppColors.expense : color,
-            width: 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: AppTypography.labelSmall.copyWith(
-                color: isOver ? AppColors.expense : color,
-              ),
-            ),
-            Text(
-              currency.format(consumed),
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isOver ? AppColors.expense : color,
-              ),
-            ),
-            Text(
-              'de ${currency.format(budgeted)}',
-              style: TextStyle(fontSize: 10, color: AppColors.textSecondary),
-            ),
-            Text(
-              'Presup: ${currency.format(allocated)} / ${currency.format(allocatedCap)}',
-              style: AppTypography.captionSmall.copyWith(
-                fontWeight: isAllocationOver
-                    ? FontWeight.w600
-                    : FontWeight.normal,
-                color: allocationToneColor,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -925,11 +1073,10 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
     final budgets = ref.read(budgetsListProvider(null)).valueOrNull;
     if (budgets == null) return null;
 
-    final totalIncome = double.tryParse(_incomeController.text) ?? 0;
     final planCapByType = <String, double>{
-      'expense': totalIncome * (_pctExpense / 100),
-      'saving': totalIncome * (_pctSavings / 100),
-      'investment': totalIncome * (_pctInvestment / 100),
+      'expense': _planTotal * (_pctExpense / 100),
+      'saving': _planTotal * (_pctSavings / 100),
+      'investment': _planTotal * (_pctInvestment / 100),
     };
 
     double otherAllocatedOf(String type) => budgets
@@ -1181,5 +1328,20 @@ class _PersonalBudgetTabState extends ConsumerState<PersonalBudgetTab> {
         ],
       ),
     );
+  }
+}
+
+class _IncomeDraft {
+  _IncomeDraft({required this.id, required String name, required String amount})
+    : nameController = TextEditingController(text: name),
+      amountController = TextEditingController(text: amount);
+
+  final String id;
+  final TextEditingController nameController;
+  final TextEditingController amountController;
+
+  void dispose() {
+    nameController.dispose();
+    amountController.dispose();
   }
 }

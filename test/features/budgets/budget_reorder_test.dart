@@ -96,6 +96,7 @@ Future<ProviderContainer> _pumpReorderTab(
         type: 'personal',
         householdId: null,
       )).overrideWith((ref) async => fakePersonalConfig()),
+      personalIncomesOverride(seedAmount: fakePersonalConfig().personalIncome),
       budgetsListProvider(null).overrideWith((ref) async => source.value),
       budgetRepositoryProvider.overrideWithValue(repository),
     ],
@@ -283,6 +284,9 @@ void main() {
             type: 'personal',
             householdId: null,
           )).overrideWith((ref) async => fakePersonalConfig()),
+          personalIncomesOverride(
+            seedAmount: fakePersonalConfig().personalIncome,
+          ),
           budgetsListProvider(null).overrideWith((ref) async => budgets),
           budgetRepositoryProvider.overrideWithValue(repository),
         ],
@@ -324,6 +328,9 @@ void main() {
           type: 'personal',
           householdId: null,
         )).overrideWith((ref) async => fakePersonalConfig()),
+        personalIncomesOverride(
+          seedAmount: fakePersonalConfig().personalIncome,
+        ),
         budgetsListProvider(null).overrideWith((ref) async => budgets),
         budgetRepositoryProvider.overrideWithValue(repository),
       ],

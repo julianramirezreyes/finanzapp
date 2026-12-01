@@ -1,6 +1,7 @@
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
+import 'package:finanzapp_v2/features/budgets/data/personal_income_provider.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget_config.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/household_budget_tab.dart';
@@ -87,6 +88,7 @@ BudgetConfig fakeHouseholdConfig({
   int pctExpense = 50,
   int pctSavings = 30,
   int pctInvestment = 20,
+  int pctPersonal = 0,
 }) {
   return BudgetConfig(
     id: id,
@@ -96,6 +98,7 @@ BudgetConfig fakeHouseholdConfig({
     pctExpense: pctExpense,
     pctSavings: pctSavings,
     pctInvestment: pctInvestment,
+    pctPersonal: pctPersonal,
     updatedAt: DateTime(2024, 1, 1),
   );
 }
@@ -121,6 +124,23 @@ Budget fakeBudgetMeta({
     isRecurrent: isRecurrent,
     months: months,
   );
+}
+
+/// Overrides [personalIncomesProvider]. A null [incomes] seeds one row from
+/// [seedAmount] so existing personal-plan assertions keep their base when the
+/// caller still passes that number as `personalIncome`. An explicit list,
+/// including an empty one, is used as-is.
+Override personalIncomesOverride({
+  List<PersonalIncome>? incomes,
+  double seedAmount = 0,
+}) {
+  return personalIncomesProvider.overrideWith((ref) async {
+    if (incomes != null) return incomes;
+    if (seedAmount == 0) return const <PersonalIncome>[];
+    return [
+      PersonalIncome(id: 'seed-income', name: 'Ingreso', amount: seedAmount),
+    ];
+  });
 }
 
 /// Overrides for the Personal scope's OWN `budgetConfigProvider`/
@@ -181,10 +201,15 @@ Future<void> pumpPersonalBudgetTab(
   BudgetConfig? householdConfig,
   List<Budget> householdBudgets = const [],
   User? user,
+  List<PersonalIncome>? incomes,
 }) async {
   final overrides = <Override>[
     userProvider.overrideWithValue(user ?? fakeUser()),
     householdProvider.overrideWith((ref) async => household),
+    personalIncomesOverride(
+      incomes: incomes,
+      seedAmount: config.personalIncome,
+    ),
     ...personalBudgetOverrides(config: config, budgets: budgets),
   ];
   if (household != null) {

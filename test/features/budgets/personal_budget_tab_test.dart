@@ -1,4 +1,6 @@
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
+import 'package:finanzapp_v2/features/budgets/domain/personal_income.dart';
+import 'package:finanzapp_v2/features/budgets/presentation/widgets/plan_category_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
@@ -11,8 +13,13 @@ final _currency = NumberFormat.currency(
   locale: 'es_CO',
 );
 
-Color? _colorOfText(WidgetTester tester, String text) {
-  return tester.widget<Text>(find.text(text)).style?.color;
+Text _amountIn(WidgetTester tester, String category, String value) {
+  final card = find.byWidgetPredicate(
+    (widget) => widget is PlanCategoryCard && widget.label == category,
+  );
+  return tester.widget<Text>(
+    find.descendant(of: card, matching: find.text(value)),
+  );
 }
 
 void main() {
@@ -43,10 +50,23 @@ void main() {
           findsOneWidget,
         );
 
-        // Chip caption shows BOTH the allocated amount and its cap.
         expect(
-          find.text(
-            'Presup: ${_currency.format(200000)} / ${_currency.format(500000)}',
+          find.descendant(
+            of: find.byWidgetPredicate(
+              (widget) =>
+                  widget is PlanCategoryCard && widget.label == 'Gastos',
+            ),
+            matching: find.text(_currency.format(200000)),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byWidgetPredicate(
+              (widget) =>
+                  widget is PlanCategoryCard && widget.label == 'Gastos',
+            ),
+            matching: find.text(_currency.format(500000)),
           ),
           findsOneWidget,
         );
@@ -74,20 +94,11 @@ void main() {
         );
 
         expect(
-          _colorOfText(tester, 'Presupuestado vs Plan'),
+          tester.widget<Text>(find.text('Presupuestado vs Plan')).style?.color,
           AppColors.expense,
         );
         expect(
-          find.text(
-            'Presup: ${_currency.format(10000)} / ${_currency.format(0)}',
-          ),
-          findsOneWidget,
-        );
-        expect(
-          _colorOfText(
-            tester,
-            'Presup: ${_currency.format(10000)} / ${_currency.format(0)}',
-          ),
+          _amountIn(tester, 'Inversión', _currency.format(10000)).style?.color,
           AppColors.expense,
         );
       },
@@ -114,18 +125,42 @@ void main() {
           budgets: budgets,
         );
 
-        // Consumption chip number (healthy tone) is present.
-        expect(find.text(_currency.format(50000)), findsOneWidget);
         expect(
-          _colorOfText(tester, _currency.format(50000)),
+          _amountIn(tester, 'Ahorro', _currency.format(50000)).style?.color,
           AppColors.savings,
         );
+        expect(
+          _amountIn(tester, 'Ahorro', _currency.format(400000)).style?.color,
+          AppColors.expense,
+        );
+      },
+    );
 
-        // Allocation caption (alert tone), independent of the consumption tone.
-        final allocationCaption =
-            'Presup: ${_currency.format(400000)} / ${_currency.format(300000)}';
-        expect(find.text(allocationCaption), findsOneWidget);
-        expect(_colorOfText(tester, allocationCaption), AppColors.expense);
+    testWidgets(
+      'el plan es el disponible del hogar más los ingresos con nombre',
+      (tester) async {
+        // Ingreso del hogar 800.000, sin metas del hogar -> disponible 800.000.
+        // Negocio 200.000 -> plan 1.000.000. 50% de gastos = 500.000, no 100.000.
+        await pumpPersonalBudgetTab(
+          tester,
+          config: fakePersonalConfig(personalIncome: 0),
+          budgets: const [],
+          household: fakeHousehold(),
+          householdConfig: fakeHouseholdConfig(
+            incomeA: 800000,
+            incomeB: 200000,
+          ),
+          incomes: const [
+            PersonalIncome(id: 'negocio', name: 'Negocio', amount: 200000),
+          ],
+        );
+
+        expect(find.text('Ingresos por fuera del hogar'), findsOneWidget);
+        expect(
+          find.text('Para tu plan: ${_currency.format(1000000)}'),
+          findsOneWidget,
+        );
+        expect(find.text('50% (${_currency.format(500000)})'), findsOneWidget);
       },
     );
   });
