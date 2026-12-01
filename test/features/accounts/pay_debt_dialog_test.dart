@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/domain/account.dart';
@@ -63,6 +64,84 @@ void main() {
       expect(payment.vaultCardId, 'vault-card-77');
       expect(payment.accountId, 'acc-cash');
       expect(payment.amount, 45000);
+    },
+  );
+
+  Future<FakeTransactionRepository> pumpDialog(
+    WidgetTester tester, {
+    Object? error,
+  }) async {
+    final txRepo = FakeTransactionRepository(error: error);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          transactionRepositoryProvider.overrideWithValue(txRepo),
+          accountsListProvider.overrideWith(
+            (ref) async => [_account('acc-cash', 'Efectivo')],
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: PayDebtDialog(
+              vaultCardId: 'vault-card-77',
+              cardTitle: 'Oro Card',
+              cardDebt: 95000,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Efectivo').last);
+    await tester.pumpAndSettle();
+    return txRepo;
+  }
+
+  testWidgets('blank description goes through the use case default', (
+    tester,
+  ) async {
+    final txRepo = await pumpDialog(tester);
+    await tester.enterText(find.byType(TextField).first, '45000');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Pagar'));
+    await tester.pumpAndSettle();
+
+    expect(txRepo.payments.single.description, 'Pago Tarjeta de Crédito');
+  });
+
+  testWidgets('amount over the use case maximum is blocked with a message', (
+    tester,
+  ) async {
+    final txRepo = await pumpDialog(tester);
+    await tester.enterText(find.byType(TextField).first, '10000001');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Pagar'));
+    await tester.pumpAndSettle();
+
+    expect(txRepo.payments, isEmpty);
+    expect(
+      find.text('El monto excede el máximo permitido para un pago'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'repository failure keeps the dialog open and shows the message',
+    (tester) async {
+      final txRepo = await pumpDialog(
+        tester,
+        error: const ForbiddenFailure('La cuenta o la tarjeta no pertenece'),
+      );
+      await tester.enterText(find.byType(TextField).first, '45000');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Pagar'));
+      await tester.pumpAndSettle();
+
+      expect(txRepo.payments, isEmpty);
+      expect(find.byType(PayDebtDialog), findsOneWidget);
+      expect(
+        find.textContaining('La cuenta o la tarjeta no pertenece'),
+        findsOneWidget,
+      );
     },
   );
 }

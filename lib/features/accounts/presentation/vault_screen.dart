@@ -6,6 +6,7 @@ import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/pocket.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/pay_debt_dialog.dart';
+import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -820,10 +821,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       // (dashboard, accountsList, creditCardsWithDebt) — new-b7-7.
       ref.invalidate(vaultDebtSummaryProvider(widget.accountId));
       ref.invalidate(vaultItemsProvider(widget.accountId));
-      invalidateAfterMutation(
-        ref,
-        scope: {DataMutation.balanceEffects, DataMutation.debtEffects},
-      );
+      invalidateAfterCardPayment(ref);
       if (mounted) {
         ScaffoldMessenger.of(
           context,

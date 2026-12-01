@@ -1,7 +1,8 @@
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
-import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
+import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
+import 'package:finanzapp_v2/features/transactions/domain/pay_credit_card_use_case.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -77,9 +78,7 @@ class _PayDebtDialogState extends ConsumerState<PayDebtDialog> {
             accountsAsync.when(
               data: (accounts) {
                 // No se puede pagar una tarjeta desde otra cuenta de crédito.
-                final sourceAccounts = accounts
-                    .where((a) => a.type != 'credit')
-                    .toList();
+                final sourceAccounts = payableSourceAccounts(accounts);
 
                 if (sourceAccounts.isEmpty) {
                   return const Text(
@@ -165,38 +164,30 @@ class _PayDebtDialogState extends ConsumerState<PayDebtDialog> {
   }
 
   Future<void> _pay() async {
-    final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Ingrese un monto válido')));
-      return;
-    }
+    final amount = double.tryParse(_amountController.text.trim()) ?? 0;
+    final accounts = ref.read(accountsListProvider).valueOrNull ?? const [];
+    final source = accounts
+        .where((a) => a.id == _selectedAccountId)
+        .firstOrNull;
 
     setState(() => _submitting = true);
-    try {
-      await ref
-          .read(transactionRepositoryProvider)
-          .payCreditCard(
-            vaultCardId: widget.vaultCardId,
-            amount: amount,
-            accountId: _selectedAccountId!,
-            date: DateTime.now(),
-            description: _descriptionController.text.trim().isNotEmpty
-                ? _descriptionController.text.trim()
-                : null,
-          );
+    final result = await ref.read(payCreditCardUseCaseProvider)(
+      vaultCardId: widget.vaultCardId,
+      amount: amount,
+      sourceAccount: source,
+      date: DateTime.now(),
+      description: _descriptionController.text,
+    );
+    if (!mounted) return;
 
-      if (mounted) {
+    switch (result) {
+      case PayCreditCardSuccess():
         Navigator.pop(context, true);
-      }
-    } catch (e) {
-      if (mounted) {
+      case PayCreditCardFailure(:final message):
         setState(() => _submitting = false);
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
+        ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 }

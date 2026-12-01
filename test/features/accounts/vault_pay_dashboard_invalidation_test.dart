@@ -1,4 +1,6 @@
 import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
+import 'package:finanzapp_v2/features/transactions/data/transactions_provider.dart';
+import 'package:finanzapp_v2/features/transactions/domain/transaction.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
@@ -58,6 +60,7 @@ void main() {
       var dashboardFetches = 0;
       var cardsFetches = 0;
       var ownerDebtFetches = 0;
+      var txListFetches = 0;
 
       await tester.pumpWidget(
         ProviderScope(
@@ -83,6 +86,10 @@ void main() {
             creditCardsWithDebtProvider.overrideWith((ref) async {
               cardsFetches++;
               return <Map<String, dynamic>>[];
+            }),
+            transactionsListProvider.overrideWith((ref) async {
+              txListFetches++;
+              return <Transaction>[];
             }),
             dashboardProvider.overrideWith((ref) async {
               dashboardFetches++;
@@ -112,14 +119,17 @@ void main() {
       );
       container.listen(dashboardProvider, (_, _) {});
       container.listen(creditCardsWithDebtProvider, (_, _) {});
+      container.listen(transactionsListProvider, (_, _) {});
       await tester.runAsync(() async {
         await container.read(dashboardProvider.future);
         await container.read(creditCardsWithDebtProvider.future);
+        await container.read(transactionsListProvider.future);
       });
 
       expect(dashboardFetches, 1, reason: 'dashboard primed once');
       expect(ownerDebtFetches, 1, reason: 'initial debt summary load');
       final cardsBefore = cardsFetches;
+      final txListBefore = txListFetches;
 
       // Pay the row card via the per-row Pagar button.
       await tester.tap(find.widgetWithText(TextButton, 'Pagar'));
@@ -145,6 +155,10 @@ void main() {
           reason: 'dashboard stale after paying card debt (new-b7-7)');
       expect(cardsFetches, greaterThan(cardsBefore),
           reason: 'creditCardsWithDebt stale after paying card debt (new-b7-7)');
+
+      // The movement list now refreshes too: ONE scope shared with the form.
+      expect(txListFetches, greaterThan(txListBefore),
+          reason: 'transactions list stale after paying card debt');
     },
   );
 }
