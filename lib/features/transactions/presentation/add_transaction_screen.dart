@@ -12,6 +12,7 @@ import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider
 import 'package:finanzapp_v2/features/transactions/data/transaction_repository.dart';
 import 'package:finanzapp_v2/features/transactions/domain/pay_credit_card_use_case.dart';
 import 'package:finanzapp_v2/features/transactions/domain/transaction.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -276,7 +277,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         ),
         const SizedBox(height: AppSpacing.sm),
         TextFormField(
-          initialValue: isEditingAmount() ? _amount.toString() : null,
+          initialValue: isEditingAmount() ? formatCopValue(_amount) : null,
           decoration: InputDecoration(
             prefixText: '\$ ',
             prefixStyle: TextStyle(
@@ -313,17 +314,15 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
             ),
           ),
           style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          keyboardType: TextInputType.number,
+          inputFormatters: const [CopAmountFormatter()],
           textInputAction: TextInputAction.next,
           validator: (value) {
-            if (value == null || value.isEmpty) {
-              return 'Ingresa un monto';
-            }
-            final v = double.tryParse(value);
+            final v = parseCopInput(value ?? '');
             if (v == null || v <= 0) return 'Monto inválido';
             return null;
           },
-          onSaved: (value) => _amount = double.parse(value!),
+          onSaved: (value) => _amount = parseCopInput(value ?? '') ?? 0,
         ),
       ],
     );

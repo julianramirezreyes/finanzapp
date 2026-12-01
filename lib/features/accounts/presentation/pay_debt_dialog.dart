@@ -3,6 +3,7 @@ import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
 import 'package:finanzapp_v2/features/transactions/domain/pay_credit_card_use_case.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -132,6 +133,7 @@ class _PayDebtDialogState extends ConsumerState<PayDebtDialog> {
                 prefixIcon: Icon(Icons.attach_money),
               ),
               keyboardType: TextInputType.number,
+              inputFormatters: const [CopAmountFormatter()],
             ),
             const SizedBox(height: AppSpacing.md),
             TextField(
@@ -164,7 +166,7 @@ class _PayDebtDialogState extends ConsumerState<PayDebtDialog> {
   }
 
   Future<void> _pay() async {
-    final amount = double.tryParse(_amountController.text.trim()) ?? 0;
+    final amount = parseCopInput(_amountController.text) ?? 0;
     final accounts = ref.read(accountsListProvider).valueOrNull ?? const [];
     final source = accounts
         .where((a) => a.id == _selectedAccountId)

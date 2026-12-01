@@ -146,7 +146,7 @@ void main() {
 
         expect(find.widgetWithText(TextField, 'Monto mensual'), findsOneWidget);
         expect(find.widgetWithText(TextField, 'Meses'), findsNothing);
-        expect(find.widgetWithText(TextField, '150000'), findsOneWidget);
+        expect(find.widgetWithText(TextField, '150.000'), findsOneWidget);
       },
     );
 
@@ -172,7 +172,7 @@ void main() {
           find.widgetWithText(TextField, 'Objetivo total'),
           findsOneWidget,
         );
-        expect(find.widgetWithText(TextField, '900000'), findsOneWidget);
+        expect(find.widgetWithText(TextField, '900.000'), findsOneWidget);
         expect(find.widgetWithText(TextField, '3'), findsOneWidget);
       },
     );
@@ -525,25 +525,21 @@ void main() {
     );
 
     testWidgets(
-      'P12 — non-finite amount (overflowing literal) hides the preview without rendering "Infinity"/"NaN", save stays ungated (R10.5)',
+      'P12 — overflowing literal keeps only the digits and never renders Infinity',
       (tester) async {
         final results = await _pumpDialog(tester, allocationPreview: snapshot);
 
         await _enterByLabel(tester, 'Nombre', 'Renta');
-        // Numeric TextField has no inputFormatters: double.tryParse accepts
-        // this overflowing literal and yields double.infinity.
+        // The amount field keeps digits, so `1e400` is 1.400 pesos, not Infinity.
         await _enterByLabel(tester, 'Monto mensual', '1e400');
 
         expect(find.textContaining('Infinity'), findsNothing);
         expect(find.textContaining('NaN'), findsNothing);
-        expect(find.textContaining('% del plan de'), findsNothing);
-        expect(find.textContaining('Sin plan asignado'), findsNothing);
+        expect(find.textContaining('20% del plan de Gasto'), findsOneWidget);
 
-        // Documents existing (unchanged) form behavior: save is not gated by
-        // amount finiteness — out of this slice's scope to change.
         await _tapSave(tester);
         expect(results, hasLength(1));
-        expect(results.single.limitAmount.isFinite, isFalse);
+        expect(results.single.limitAmount, 1400);
       },
     );
 
@@ -605,20 +601,15 @@ void main() {
         await _selectType(tester, 'Ahorro');
         await _enterByLabel(tester, 'Nombre', 'Fondo');
 
-        // cap(saving)=0. Without the finiteness guard running BEFORE the
-        // zero-cap branch, IEEE NaN-comparison semantics (every comparison
-        // against NaN/Infinity math results is false) would make
-        // `projectedTotal <= 0` evaluate false here and render the
-        // "Sin plan asignado" over-cap warning for garbage input.
+        // Digits of `1e400` are a real 1.400 against a zero cap, so the
+        // over-cap warning is the honest result. Infinity never appears.
         await _enterByLabel(tester, 'Monto mensual', '1e400');
         expect(find.textContaining('Infinity'), findsNothing);
         expect(find.textContaining('NaN'), findsNothing);
-        expect(find.textContaining('%'), findsNothing);
-        expect(find.textContaining('Sin plan asignado'), findsNothing);
+        expect(find.textContaining('Sin plan asignado'), findsOneWidget);
 
-        // 'NaN' entered here is echoed verbatim by the TextField itself, so
-        // this block only asserts the PREVIEW stays absent (no percentage,
-        // no warning message) — not a global "no NaN text" check.
+        // Letters are dropped, so `NaN` leaves the amount empty and the
+        // preview goes away.
         await _enterByLabel(tester, 'Monto mensual', 'NaN');
         expect(find.textContaining('%'), findsNothing);
         expect(find.textContaining('Sin plan asignado'), findsNothing);

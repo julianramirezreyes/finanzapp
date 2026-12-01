@@ -2,6 +2,7 @@ import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/core/theme/app_typography.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -170,7 +171,7 @@ class _BudgetFormDialogState extends State<BudgetFormDialog> {
         ? null
         : (existing.isRecurrent ? existing.monthlyQuota : existing.limitAmount);
     _amountController = TextEditingController(
-      text: preloadAmount == null ? '' : preloadAmount.toStringAsFixed(0),
+      text: preloadAmount == null ? '' : formatCopValue(preloadAmount),
     );
 
     _monthsController = TextEditingController(
@@ -195,7 +196,7 @@ class _BudgetFormDialogState extends State<BudgetFormDialog> {
 
   void _submit() {
     final name = _nameController.text.trim();
-    final amount = double.tryParse(_amountController.text) ?? 0;
+    final amount = parseCopInput(_amountController.text) ?? 0;
     final months = int.tryParse(_monthsController.text) ?? 0;
 
     if (name.isEmpty || amount <= 0) return;
@@ -264,14 +265,9 @@ class _BudgetFormDialogState extends State<BudgetFormDialog> {
     final projectedTotal = otherAllocated + projectedQuota;
     final categoryLabel = _categoryLabel(_type);
 
-    // R10.5 never-Infinity guard: the amount TextField has a numeric
-    // keyboard but no `inputFormatters`, so `double.tryParse` accepts
-    // 'Infinity', 'NaN', and overflowing literals like '1e400'. Checked
-    // BEFORE the zero-cap branch below: IEEE NaN-comparison semantics make
-    // every comparison against NaN false, so a non-finite `projectedTotal`
-    // would otherwise silently survive `cap == 0` / `projectedTotal <= 0`
-    // and render a misleading over-cap warning instead of degrading to
-    // absent like the missing-snapshot path does.
+    // R10.5 never-Infinity guard: the amount field only keeps digits, and
+    // parseCopInput drops NaN / Infinity. Checked BEFORE the zero-cap branch
+    // below so a non-finite total can never render a misleading warning.
     if (!projectedTotal.isFinite || !cap.isFinite) return null;
 
     // R10.5/R2.3 zero-cap display guard: NEVER evaluate `.../cap` when
@@ -318,7 +314,7 @@ class _BudgetFormDialogState extends State<BudgetFormDialog> {
       decimalDigits: 0,
     );
 
-    final amount = double.tryParse(_amountController.text) ?? 0;
+    final amount = parseCopInput(_amountController.text) ?? 0;
     final months = int.tryParse(_monthsController.text) ?? 0;
     final quota = (!_isRecurrent && months >= 1) ? amount / months : 0;
     final allocationPreview = _buildAllocationPreview(amount, months);
@@ -364,6 +360,7 @@ class _BudgetFormDialogState extends State<BudgetFormDialog> {
             TextField(
               controller: _amountController,
               keyboardType: TextInputType.number,
+              inputFormatters: const [CopAmountFormatter()],
               decoration: InputDecoration(labelText: _amountLabel),
             ),
             if (!_isRecurrent) ...[

@@ -5,6 +5,7 @@ import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/pocket.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/pay_debt_dialog.dart';
 import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
@@ -621,6 +622,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                 prefixText: '\$ ',
               ),
               keyboardType: TextInputType.number,
+              inputFormatters: const [CopAmountFormatter()],
             ),
           ],
         ),
@@ -632,7 +634,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           ElevatedButton(
             onPressed: () async {
               final name = nameController.text.trim();
-              final balance = double.tryParse(balanceController.text) ?? 0;
+              final balance = parseCopInput(balanceController.text) ?? 0;
               if (name.isEmpty) return;
 
               try {
@@ -674,6 +676,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
             prefixText: '\$ ',
           ),
           keyboardType: TextInputType.number,
+          inputFormatters: const [CopAmountFormatter()],
         ),
         actions: [
           TextButton(
@@ -682,7 +685,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           ),
           ElevatedButton(
             onPressed: () async {
-              final amount = double.tryParse(amountController.text);
+              final amount = parseCopInput(amountController.text);
               if (amount == null || amount <= 0) return;
 
               try {

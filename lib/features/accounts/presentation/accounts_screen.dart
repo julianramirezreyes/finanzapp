@@ -3,6 +3,7 @@ import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/reorder_accounts_action.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
 import 'package:finanzapp_v2/features/accounts/domain/account.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
@@ -100,6 +101,7 @@ class AccountsScreen extends ConsumerWidget {
                   prefixIcon: Icon(Icons.attach_money),
                 ),
                 keyboardType: TextInputType.number,
+                inputFormatters: const [CopAmountFormatter()],
               ),
               const SizedBox(height: AppSpacing.lg),
               DropdownButtonFormField<String>(
@@ -149,7 +151,7 @@ class AccountsScreen extends ConsumerWidget {
           ElevatedButton(
             onPressed: () async {
               final name = nameController.text;
-              final balance = double.tryParse(balanceController.text) ?? 0.0;
+              final balance = parseCopInput(balanceController.text) ?? 0.0;
 
               if (name.isNotEmpty) {
                 Navigator.pop(dialogContext);

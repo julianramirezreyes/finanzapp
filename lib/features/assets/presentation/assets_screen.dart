@@ -1,5 +1,6 @@
 import 'package:finanzapp_v2/features/assets/data/asset_repository.dart';
 import 'package:finanzapp_v2/features/assets/domain/asset.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -215,7 +216,7 @@ class AssetsScreen extends ConsumerWidget {
   void _showAssetDialog(BuildContext context, WidgetRef ref, {Asset? asset}) {
     final nameController = TextEditingController(text: asset?.name);
     final valueController = TextEditingController(
-      text: asset?.value.toStringAsFixed(0),
+      text: asset == null ? '' : formatCopValue(asset.value),
     );
     String type = asset?.type ?? 'other';
     bool isTaxable = asset?.isTaxable ?? true;
@@ -244,6 +245,7 @@ class AssetsScreen extends ConsumerWidget {
                     prefixIcon: Icon(Icons.attach_money),
                   ),
                   keyboardType: TextInputType.number,
+                  inputFormatters: const [CopAmountFormatter()],
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 DropdownButtonFormField<String>(
@@ -281,7 +283,7 @@ class AssetsScreen extends ConsumerWidget {
             ElevatedButton(
               onPressed: () async {
                 final name = nameController.text;
-                final value = double.tryParse(valueController.text) ?? 0;
+                final value = parseCopInput(valueController.text) ?? 0;
 
                 if (name.isEmpty || value <= 0) return;
 

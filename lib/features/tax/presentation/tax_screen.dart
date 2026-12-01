@@ -1,5 +1,6 @@
 import 'package:finanzapp_v2/features/tax/data/tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/domain/tax_status.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -278,9 +279,7 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
     double currentValue,
     int year,
   ) {
-    final controller = TextEditingController(
-      text: currentValue.toStringAsFixed(0),
-    );
+    final controller = TextEditingController(text: formatCopValue(currentValue));
 
     showDialog(
       context: context,
@@ -298,6 +297,7 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
             TextField(
               controller: controller,
               keyboardType: TextInputType.number,
+              inputFormatters: const [CopAmountFormatter()],
               decoration: const InputDecoration(
                 labelText: 'Valor UVT',
                 prefixIcon: Icon(Icons.attach_money),
@@ -313,7 +313,7 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
           ),
           ElevatedButton(
             onPressed: () async {
-              final newValue = double.tryParse(controller.text);
+              final newValue = parseCopInput(controller.text);
               if (newValue == null || newValue <= 0) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('Ingrese un valor válido')),

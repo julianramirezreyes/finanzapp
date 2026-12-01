@@ -13,6 +13,7 @@ import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_repository.dart';
 import 'package:finanzapp_v2/features/budgets/domain/budget_config.dart';
 import 'package:finanzapp_v2/features/periods/data/periods_provider.dart';
+import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:finanzapp_v2/features/periods/data/settlement_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -205,7 +206,7 @@ class _HouseholdHistoryScreenState
 
   Future<void> _editItem(HouseholdItem item) async {
     final amountController = TextEditingController(
-      text: item.amount.toInt().toString(),
+      text: formatCopValue(item.amount),
     );
     final descController = TextEditingController(text: item.description ?? '');
 
@@ -228,6 +229,7 @@ class _HouseholdHistoryScreenState
             TextField(
               controller: amountController,
               keyboardType: TextInputType.number,
+              inputFormatters: const [CopAmountFormatter()],
               decoration: InputDecoration(
                 labelText: "Valor",
                 prefixText: '\$ ',
@@ -274,7 +276,7 @@ class _HouseholdHistoryScreenState
     if (didUpdate != true) return;
 
     try {
-      final newAmount = double.tryParse(amountController.text) ?? item.amount;
+      final newAmount = parseCopInput(amountController.text) ?? item.amount;
       await refreshSettlementAfterSnapshotMutation(
         loadPeriods: () =>
             ref.read(periodsListProvider(widget.household.id).future),
