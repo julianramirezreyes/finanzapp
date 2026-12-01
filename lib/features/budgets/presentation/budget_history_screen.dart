@@ -26,19 +26,16 @@ class BudgetHistoryScreen extends ConsumerWidget {
       decimalDigits: 0,
     );
 
-    double total = budget.monthlyQuota;
-    if (budget.type != 'expense' &&
-        !budget.isRecurrent &&
-        (budget.targetAmount ?? 0) > 0) {
-      total = budget.targetAmount!;
-    }
+    // Recurrente: el mes en curso. Meta (cualquier tipo, incluido gasto): el
+    // total de la meta. currentAmount de una meta ya viene acumulado.
+    final double total = budget.isRecurrent
+        ? budget.monthlyQuota
+        : budget.limitAmount;
 
     final typeLabel = budget.isRecurrent
         ? 'Fijo Mensual'
         : 'Meta (${budget.months} meses)';
-    final amountLabel = budget.isRecurrent
-        ? 'Gastado este mes'
-        : 'Acumulado';
+    final amountLabel = budget.isRecurrent ? 'Gastado este mes' : 'Acumulado';
 
     return Scaffold(
       appBar: AppBar(
@@ -74,6 +71,16 @@ class BudgetHistoryScreen extends ConsumerWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                if (!budget.isRecurrent) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Al mes: ${currency.format(budget.monthlyQuota > 0 ? budget.monthlyQuota : (budget.months > 0 ? total / budget.months : total))}',
+                    style: AppTypography.labelSmall.copyWith(
+                      color: AppColors.primaryDark,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -107,8 +114,7 @@ class BudgetHistoryScreen extends ConsumerWidget {
                   },
                 );
               },
-              loading: () =>
-                  const Center(child: CircularProgressIndicator()),
+              loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(
                 child: Padding(
                   padding: const EdgeInsets.all(AppSpacing.lg),
@@ -136,7 +142,11 @@ class _EmptyHistory extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.textMuted),
+          Icon(
+            Icons.receipt_long_outlined,
+            size: 48,
+            color: AppColors.textMuted,
+          ),
           const SizedBox(height: AppSpacing.md),
           Text(
             'Aún no hay registros en esta meta',

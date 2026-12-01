@@ -81,8 +81,12 @@ class BudgetCard extends StatelessWidget {
     // limitAmount (TOTAL canónico del backend), para CUALQUIER type (incl.
     // expense). Antes la rama excluía expense y caía a monthlyQuota, mostrando
     // la cuota como objetivo para una acumulativa de gasto.
-    final double total =
-        budget.isRecurrent ? budget.monthlyQuota : budget.limitAmount;
+    final double total = budget.isRecurrent
+        ? budget.monthlyQuota
+        : budget.limitAmount;
+    final double monthly = budget.monthlyQuota > 0
+        ? budget.monthlyQuota
+        : (budget.months > 0 ? total / budget.months : total);
 
     double progress = total > 0 ? (currentAmount / total) : 0.0;
     final bool isExceeded = currentAmount > total;
@@ -241,6 +245,16 @@ class BudgetCard extends StatelessWidget {
               minHeight: 8,
             ),
           ),
+          if (!budget.isRecurrent && !showSplit) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'Al mes: ${currency.format(monthly)}',
+              style: AppTypography.labelSmall.copyWith(
+                color: AppColors.primaryDark,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
           if (showSplit) ...[
             const SizedBox(height: AppSpacing.xs),
             Text(
@@ -250,6 +264,16 @@ class BudgetCard extends StatelessWidget {
                 fontStyle: FontStyle.italic,
               ),
             ),
+            if (!budget.isRecurrent) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                "Al mes: Tú: ${currency.format(budget.monthlyQuota * splitRatio)} | Pareja: ${currency.format(budget.monthlyQuota * (1 - splitRatio))}",
+                style: AppTypography.labelSmall.copyWith(
+                  color: AppColors.textSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ],
           ],
         ],
       ),
