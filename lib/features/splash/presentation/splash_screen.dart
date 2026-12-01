@@ -7,14 +7,13 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../shared/ui/ui.dart';
+import '../../../shared/ui/widgets/finance_loader.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../domain/splash_state.dart';
 import 'splash_bootstrap_notifier.dart';
 
-/// Splash screen premium: isotipo animado que respira, fondo con profundidad,
-/// un gesto de carga calmado (scanner) y salida elegante (fade + scale) antes
-/// de navegar.
+/// Splash: isotipo que respira, un gráfico que se arma en 3D y se convierte
+/// en el círculo de carga, y salida con fade antes de navegar.
 ///
 /// Solo PRESENTACIÓN. La lógica de arranque (preload acotado del dashboard)
 /// vive en [SplashBootstrapNotifier] y NO se toca aquí. La
@@ -28,22 +27,12 @@ class SplashScreen extends ConsumerStatefulWidget {
 
 class _SplashScreenState extends ConsumerState<SplashScreen>
     with TickerProviderStateMixin {
-  late final AnimationController _entry; // entrada scale+fade del isotipo
-  late final AnimationController _pulse; // glow pulsante en loop
   late final AnimationController _exit; // salida fade+scale hacia '/'
   bool _leaving = false;
 
   @override
   void initState() {
     super.initState();
-    _entry = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 700),
-    )..forward();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat(reverse: true);
     _exit = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 420),
@@ -64,8 +53,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
   @override
   void dispose() {
-    _entry.dispose();
-    _pulse.dispose();
     _exit.dispose();
     super.dispose();
   }
@@ -123,46 +110,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    // --- Marca: entrada scale/fade + glow pulsante ---
-                    AnimatedBuilder(
-                      animation: Listenable.merge([_entry, _pulse]),
-                      builder: (context, _) {
-                        final e = Curves.easeOutBack.transform(_entry.value);
-                        final glow = reduceMotion
-                            ? 0.6
-                            : 0.4 + 0.6 * _pulse.value;
-                        return Opacity(
-                          opacity: _entry.value.clamp(0.0, 1.0),
-                          child: Transform.scale(
-                            scale: 0.85 + 0.15 * e,
-                            child: BrandMark(size: 88, glow: glow),
-                          ),
-                        );
-                      },
-                    ),
+                    reduceMotion
+                        ? const SizedBox(
+                            height: 4,
+                            width: 180,
+                            child: LinearProgressIndicator(),
+                          )
+                        : const FinanceLoader(size: 240),
                     const SizedBox(height: AppSpacing.xxl),
-                    // --- Wordmark: jerarquía y contraste correcto por brillo ---
-                    Text(
-                      'FinanzApp',
-                      style: GoogleFonts.inter(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.5,
-                        color: context.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Gestión financiera inteligente',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.5,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xxxxl),
-                    // --- Estado ---
                     _buildState(splashState, reduceMotion),
                   ],
                 ),
@@ -179,20 +134,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       case SplashState.ready:
         return const SizedBox(height: 60);
       case SplashState.connecting:
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            reduceMotion
-                ? const SizedBox(
-                    height: 4,
-                    width: 180,
-                    child: LinearProgressIndicator(),
-                  )
-                : const ScannerProgress(width: 180),
-            const SizedBox(height: AppSpacing.lg),
-            _RotatingMessage(reduceMotion: reduceMotion),
-          ],
-        );
+        return _RotatingMessage(reduceMotion: reduceMotion);
     }
   }
 }

@@ -4,7 +4,7 @@ import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/splash/domain/splash_state.dart';
 import 'package:finanzapp_v2/features/splash/presentation/splash_bootstrap_notifier.dart';
 import 'package:finanzapp_v2/features/splash/presentation/splash_screen.dart';
-import 'package:finanzapp_v2/shared/ui/ui.dart';
+import 'package:finanzapp_v2/shared/ui/widgets/finance_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Escenarios 7.1, 7.2, 7.3, 7.5 [auto].
 ///
 /// CONVENCIÓN CRÍTICA: el splash usa AnimationControllers con `.repeat()`
-/// (_pulse) y el ScannerProgress también — en estados NO terminales SIEMPRE
+/// y el FinanceLoader también — en estados NO terminales SIEMPRE
 /// `pump(Duration)`, NUNCA `pumpAndSettle` (colgaría). En el estado `ready` el
 /// splash navega y se desmonta, por lo que ahí sí se puede settle.
 
@@ -85,7 +85,7 @@ void main() {
   }
 
   testWidgets(
-    '7.1 connecting muestra BrandMark + ScannerProgress (no el indicador viejo)',
+    '7.1 connecting muestra solo el FinanceLoader, grande y centrado',
     (tester) async {
       await tester.pumpWidget(
         hostSimple(initial: SplashState.connecting, theme: AppTheme.lightTheme),
@@ -93,9 +93,11 @@ void main() {
       // .repeat() nunca settle-a: pump con duración, NO pumpAndSettle.
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.byType(BrandMark), findsOneWidget);
-      expect(find.byType(ScannerProgress), findsOneWidget);
-      expect(find.text('FinanzApp'), findsOneWidget);
+      expect(find.byType(FinanceLoader), findsOneWidget);
+      expect(find.text('FinanzApp'), findsNothing);
+      final loader = tester.getSize(find.byType(FinanceLoader));
+      expect(loader.width, 240);
+      expect(loader.height, 240);
     },
   );
 
@@ -159,7 +161,7 @@ void main() {
     },
   );
 
-  testWidgets('7.5 wordmark FinanzApp != textPrimary claro bajo darkTheme', (
+  testWidgets('7.5 el mensaje de carga no usa textPrimary oscuro en darkTheme', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -168,11 +170,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     final paragraph = tester.renderObject<RenderParagraph>(
-      find.text('FinanzApp'),
+      find.text('Iniciando...'),
     );
-    // onSurface en dark es claro (legible); lo que NO debe ser es el texto
-    // oscuro hardcodeado del boceto literal (AppColors.textPrimary), que
-    // sería invisible sobre el fondo oscuro.
     expect(paragraph.text.style?.color, isNot(AppColors.textPrimary));
   });
 }

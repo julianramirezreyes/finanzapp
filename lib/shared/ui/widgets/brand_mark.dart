@@ -2,13 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
 
-/// Isotipo de marca: rombo redondeado con [AppColors.primaryGradient], sombra de
-/// profundidad y un halo radial pulsante controlado por [glow].
+/// Isotipo de marca: círculo con el mismo gráfico del ícono (barras y flecha),
+/// sombra de profundidad y un halo radial pulsante controlado por [glow].
 ///
-/// Sin assets externos ni CustomPainter. El glifo (`Icons.trending_up_rounded`)
-/// va sobre el gradiente OSCURO de marca, por lo que [AppColors.textOnPrimary]
-/// (#FFFFFF) es el color de contraste CORRECTO aquí — no es un blanco
-/// hardcodeado sobre superficie clara.
+/// El glifo va sobre el gradiente OSCURO de marca, por lo que
+/// [AppColors.textOnPrimary] es el color de contraste correcto.
 ///
 /// [glow] es la opacidad del halo (0..1) y se anima desde el padre (p. ej. un
 /// `AnimationController` de pulso) para que el isotipo "respire".
@@ -47,38 +45,71 @@ class BrandMark extends StatelessWidget {
               ),
             ),
           ),
-          // Isotipo: rombo redondeado con gradiente de marca.
-          Transform.rotate(
-            angle: 0.785398, // 45° -> rombo
-            child: Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                gradient: AppColors.primaryGradient,
-                borderRadius: BorderRadius.circular(size * 0.28),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primaryDark.withValues(alpha: 0.45),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              // Glifo de marca: flecha de crecimiento, sin rotar respecto al eje.
-              child: Transform.rotate(
-                angle: -0.785398,
-                child: Center(
-                  child: Icon(
-                    Icons.trending_up_rounded,
-                    color: AppColors.textOnPrimary,
-                    size: size * 0.5,
-                  ),
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: AppColors.primaryGradient,
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primaryDark.withValues(alpha: 0.4),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
                 ),
-              ),
+              ],
+            ),
+            child: CustomPaint(
+              painter: _GrowthMarkPainter(color: AppColors.textOnPrimary),
             ),
           ),
         ],
       ),
     );
   }
+}
+
+class _GrowthMarkPainter extends CustomPainter {
+  _GrowthMarkPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    final w = size.width * 0.11;
+    final gap = size.width * 0.05;
+    final left = size.width * 0.24;
+    final base = size.height * 0.72;
+    final heights = [0.22, 0.36, 0.5];
+    for (var i = 0; i < 3; i++) {
+      final h = size.height * heights[i];
+      final x = left + i * (w + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, base - h, w, h),
+          Radius.circular(w * 0.35),
+        ),
+        paint,
+      );
+    }
+    final arrow = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.72
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final start = Offset(size.width * 0.28, size.height * 0.58);
+    final end = Offset(size.width * 0.74, size.height * 0.28);
+    canvas.drawLine(start, end, arrow);
+    final head = Path()
+      ..moveTo(end.dx - size.width * 0.14, end.dy)
+      ..lineTo(end.dx, end.dy)
+      ..lineTo(end.dx, end.dy + size.height * 0.12);
+    canvas.drawPath(head, arrow);
+  }
+
+  @override
+  bool shouldRepaint(covariant _GrowthMarkPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
