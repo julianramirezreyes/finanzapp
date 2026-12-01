@@ -37,9 +37,9 @@ void main() {
       });
     });
 
-    test('las 14 marcas con asset están cubiertas', () {
+    test('14 marcas originales + 22 de Simple Icons = 36 con asset', () {
       final withAsset = kBankBrands.where((b) => b.asset != null).length;
-      expect(withAsset, 14);
+      expect(withAsset, 14 + 22);
     });
   });
 
