@@ -1,4 +1,6 @@
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
+import 'package:finanzapp_v2/features/budgets/presentation/budget_remaining.dart';
+import 'package:finanzapp_v2/features/budgets/presentation/budget_type_style.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
@@ -92,6 +94,13 @@ class BudgetCard extends StatelessWidget {
     final bool isExceeded = currentAmount > total;
     final double displayProgress = progress > 1.0 ? 1.0 : progress;
 
+    final remaining = computeBudgetRemaining(
+      type: budget.type,
+      total: total,
+      current: currentAmount,
+      splitRatio: splitRatio,
+    );
+
     final color = _getColor(budget.color);
     final icon = _getIcon(budget.icon);
     final Color alertColor = isExceeded ? AppColors.expense : color;
@@ -176,25 +185,36 @@ class BudgetCard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: AppSpacing.xs),
-                    Row(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: context.subtleFill(),
-                            borderRadius: BorderRadius.circular(AppSpacing.xs),
-                          ),
-                          child: Text(
-                            budget.isRecurrent
-                                ? 'Fijo Mensual'
-                                : 'Meta (${budget.months} meses)',
-                            style: AppTypography.labelSmall,
-                          ),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.sm,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.subtleFill(),
+                                borderRadius: BorderRadius.circular(
+                                  AppSpacing.xs,
+                                ),
+                              ),
+                              child: Text(
+                                budget.isRecurrent
+                                    ? 'Fijo Mensual'
+                                    : 'Meta (${budget.months} meses)',
+                                style: AppTypography.labelSmall,
+                              ),
+                            ),
+                            _TypeBadge(style: BudgetTypeStyle.of(budget.type)),
+                          ],
                         ),
-                        const Spacer(),
+                        const SizedBox(height: AppSpacing.xs),
                         Text(
                           '${currency.format(currentAmount)} / ${currency.format(total)}',
                           style: AppTypography.labelSmall.copyWith(
@@ -245,6 +265,18 @@ class BudgetCard extends StatelessWidget {
               minHeight: 8,
             ),
           ),
+          if (remaining.visible) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              showSplit
+                  ? 'Falta: ${currency.format(remaining.remaining)} | Tú: ${currency.format(remaining.mine)} | Pareja: ${currency.format(remaining.partner)}'
+                  : 'Falta: ${currency.format(remaining.remaining)}',
+              style: AppTypography.labelSmall.copyWith(
+                color: color,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
           if (!budget.isRecurrent && !showSplit) ...[
             const SizedBox(height: AppSpacing.sm),
             Text(
@@ -276,6 +308,45 @@ class BudgetCard extends StatelessWidget {
             ],
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Small chip naming the goal type (Gasto / Ahorro / Inversión), tinted per type.
+class _TypeBadge extends StatelessWidget {
+  final BudgetTypeStyle style;
+
+  const _TypeBadge({required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: style.tooltip,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: style.tooltip,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: 2,
+          ),
+          decoration: BoxDecoration(
+            color: context.stateFill(style.color),
+            borderRadius: BorderRadius.circular(AppSpacing.xs),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(style.icon, size: 12, color: style.color),
+              const SizedBox(width: 4),
+              Text(
+                style.label,
+                style: AppTypography.labelSmall.copyWith(color: style.color),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

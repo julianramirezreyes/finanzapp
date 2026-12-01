@@ -1,4 +1,5 @@
 import 'package:finanzapp_v2/features/budgets/domain/budget.dart';
+import 'package:finanzapp_v2/features/budgets/presentation/budget_type_style.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/widgets/budget_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,7 @@ Future<void> _pumpCard(WidgetTester tester, Budget budget) async {
 }
 
 void main() {
+  goalBadgeAndRemainingTests();
   testWidgets(
     'E8 — acumulativa expense: progreso contra el TOTAL (limitAmount), no la cuota',
     (tester) async {
@@ -178,5 +180,119 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Al mes:'), findsNothing);
+  });
+}
+
+Budget _goal({
+  required String type,
+  bool recurrent = false,
+  double limit = 2216000,
+  double quota = 2216000,
+  double current = 1108000,
+}) => Budget(
+  id: 'g',
+  userId: 'u1',
+  category: 'Meta',
+  limitAmount: limit,
+  period: 'monthly',
+  type: type,
+  isRecurrent: recurrent,
+  months: 6,
+  monthlyQuota: quota,
+  currentAmount: current,
+);
+
+Future<void> _pumpSplit(
+  WidgetTester tester,
+  Budget b, {
+  bool split = true,
+  double ratio = 0.613,
+  double width = 400,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: width,
+          child: BudgetCard(
+            budget: b,
+            currentAmount: b.currentAmount,
+            showSplit: split,
+            splitRatio: ratio,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void goalBadgeAndRemainingTests() {
+  group('tipo de meta', () {
+    for (final e in {
+      'expense': 'Gasto',
+      'saving': 'Ahorro',
+      'investment': 'Inversión',
+    }.entries) {
+      testWidgets('muestra el badge ${e.value}', (tester) async {
+        await _pumpSplit(tester, _goal(type: e.key), split: false);
+        expect(find.text(e.value), findsOneWidget);
+        expect(
+          find.byTooltip(BudgetTypeStyle.of(e.key).tooltip),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('no desborda en ancho estrecho', (tester) async {
+      await _pumpSplit(tester, _goal(type: 'investment'), width: 280);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Falta', () {
+    testWidgets('Hogar acumulativa: total y por persona', (tester) async {
+      await _pumpSplit(tester, _goal(type: 'saving'));
+      // 1.108.000 * 0.613 = 679.204 ; pareja 428.796
+      expect(
+        find.text(
+          'Falta: 1.108.000$_nb\$ | Tú: 679.204$_nb\$ | Pareja: 428.796$_nb\$',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Hogar recurrente usa la cuota como total', (tester) async {
+      await _pumpSplit(
+        tester,
+        _goal(
+          type: 'investment',
+          recurrent: true,
+          quota: 200000,
+          current: 50000,
+        ),
+        ratio: 0.5,
+      );
+      expect(
+        find.text(
+          'Falta: 150.000$_nb\$ | Tú: 75.000$_nb\$ | Pareja: 75.000$_nb\$',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Personal: solo el total', (tester) async {
+      await _pumpSplit(tester, _goal(type: 'saving'), split: false);
+      expect(find.text('Falta: 1.108.000$_nb\$'), findsOneWidget);
+    });
+
+    testWidgets('oculto en gasto, 0% y 100%', (tester) async {
+      await _pumpSplit(tester, _goal(type: 'expense'));
+      expect(find.textContaining('Falta'), findsNothing);
+      await _pumpSplit(tester, _goal(type: 'saving', current: 0));
+      expect(find.textContaining('Falta'), findsNothing);
+      await _pumpSplit(tester, _goal(type: 'saving', current: 2216000));
+      expect(find.textContaining('Falta'), findsNothing);
+    });
   });
 }
