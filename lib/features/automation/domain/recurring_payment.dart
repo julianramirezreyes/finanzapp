@@ -1,6 +1,9 @@
 class RecurringPayment {
   final String id;
   final String accountId;
+
+  /// Credit card that pays this bill. Null means the bank account pays it.
+  final String? vaultCardId;
   final String context; // personal, household
   final String? householdId;
   final String? budgetId;
@@ -16,6 +19,7 @@ class RecurringPayment {
   RecurringPayment({
     required this.id,
     required this.accountId,
+    this.vaultCardId,
     required this.context,
     this.householdId,
     this.budgetId,
@@ -33,6 +37,7 @@ class RecurringPayment {
     return RecurringPayment(
       id: json['id'],
       accountId: json['account_id'],
+      vaultCardId: json['vault_card_id'] as String?,
       context: json['context'] ?? 'personal',
       householdId: json['household_id'],
       budgetId: json['budget_id'],
@@ -50,6 +55,7 @@ class RecurringPayment {
   Map<String, dynamic> toJson() {
     return {
       'account_id': accountId,
+      'vault_card_id': vaultCardId,
       'context': context,
       'household_id': householdId,
       'budget_id': budgetId,

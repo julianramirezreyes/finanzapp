@@ -114,7 +114,7 @@ void main() {
       expect(fake.lastRequest.path, '/rest/v1/finanzapp_recurring_payments');
       expect(
         fake.lastRequest.query['select'],
-        'id,account_id,context,household_id,budget_id,category,description,'
+        'id,account_id,vault_card_id,context,household_id,budget_id,category,description,'
         'amount,frequency,start_date,next_date:next_execution_date,'
         'is_auto_confirm,is_active',
       );
@@ -170,6 +170,7 @@ void main() {
       expect((p['start_date'] as String).endsWith('Z'), isTrue);
       expect((p['next_date'] as String).endsWith('Z'), isTrue);
       expect(p['account_id'], _accId);
+      expect(p['vault_card_id'], isNull);
       expect(p['amount'], 50000);
       expect(p['frequency'], 'monthly');
       expect(p['is_active'], isTrue);

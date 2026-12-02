@@ -25,7 +25,7 @@ class SupabaseAutomationRepository implements AutomationRepository {
   /// Column list for the "all payments" read. `next_date` is the Go JSON key
   /// the model already parses; the column is `next_execution_date`.
   static const _columns =
-      'id,account_id,context,household_id,budget_id,category,description,'
+      'id,account_id,vault_card_id,context,household_id,budget_id,category,description,'
       'amount,frequency,start_date,next_date:next_execution_date,'
       'is_auto_confirm,is_active';
 
