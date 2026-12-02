@@ -43,6 +43,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   bool _paidWithCreditCard = false;
   bool _payingCreditCard = false; // Nueva opción: pagar deuda de TC
   String? _creditCardAccountId; // Selected credit card ID
+
+  /// Credit card used as the source of a transfer (cash advance).
+  String? _advanceCardId;
   int _installments = 1;
 
   String? _selectionValue;
@@ -71,7 +74,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       _pocketId = t.pocketId;
       _excludeFromBalance = t.excludeFromBalance;
       _paidWithCreditCard = t.paidWithCreditCard;
-      _creditCardAccountId = t.vaultCardId;
+      if (t.type == 'transfer' && t.vaultCardId != null) {
+        _advanceCardId = t.vaultCardId;
+      } else {
+        _creditCardAccountId = t.vaultCardId;
+      }
       _installments = t.installments ?? 1;
       _payingCreditCard = _isCanonicalCardPayment(t);
 
@@ -111,6 +118,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
             symbol: '\$',
             decimalDigits: 0,
           );
+          final cards =
+              ref.watch(creditCardsWithDebtProvider).valueOrNull ??
+              const <Map<String, dynamic>>[];
 
           if (accounts.isEmpty) {
             return Center(
@@ -170,13 +180,14 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                     _payingCreditCard
                         ? payableSourceAccounts(accounts)
                         : accounts,
+                    cards,
                     currency,
                   ),
                   if (_type == 'transfer') ...[
                     const SizedBox(height: AppSpacing.lg),
                     _buildDestinationAccountSelector(accounts, currency),
                   ],
-                  if (!_payingCreditCard) ...[
+                  if (_advanceCardId == null && !_payingCreditCard) ...[
                     const SizedBox(height: AppSpacing.lg),
                     _buildExcludeFromBalanceSwitch(isDark),
                   ],
@@ -232,6 +243,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                 if (_type != 'expense') _payingCreditCard = false;
                 if (_type == 'transfer') {
                   _selectionValue = null;
+                } else {
+                  _advanceCardId = null;
+                  if (_destinationAccountId == _accountId) {
+                    _destinationAccountId = null;
+                  }
                 }
               });
             },
@@ -728,7 +744,38 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     );
   }
 
-  Widget _buildAccountSelector(List<dynamic> accounts, NumberFormat currency) {
+  Widget _buildAccountSelector(
+    List<dynamic> accounts,
+    List<Map<String, dynamic>> cards,
+    NumberFormat currency,
+  ) {
+    final sourceValue = _advanceCardId != null
+        ? 'card:$_advanceCardId'
+        : _accountId;
+    final items = <DropdownMenuItem<String>>[
+      for (final account in accounts)
+        DropdownMenuItem<String>(
+          value: account.id as String,
+          child: Text('${account.name} (${currency.format(account.balance)})'),
+        ),
+      if (_type == 'transfer')
+        for (final card in cards)
+          DropdownMenuItem<String>(
+            value: 'card:${card['id']}',
+            child: Text('${card['title']} · Tarjeta'),
+          ),
+    ];
+    if (_type == 'transfer' &&
+        _advanceCardId != null &&
+        !cards.any((card) => card['id'] == _advanceCardId)) {
+      items.add(
+        DropdownMenuItem<String>(
+          value: 'card:$_advanceCardId',
+          child: const Text('Tarjeta'),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -742,7 +789,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'Cuenta origen',
+          _type == 'transfer' ? 'Banco o tarjeta de crédito' : 'Cuenta origen',
           style: TextStyle(fontSize: 12, color: AppColors.textMuted),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -755,19 +802,33 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
           ),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
-              key: ValueKey(_accountId),
-              value: _accountId,
+              key: ValueKey(sourceValue),
+              value: sourceValue,
               isExpanded: true,
-              items: accounts
-                  .map(
-                    (a) => DropdownMenuItem<String>(
-                      value: a.id as String,
-                      child: Text('${a.name} (${currency.format(a.balance)})'),
-                    ),
-                  )
-                  .toList(),
+              items: items,
               onChanged: (v) => setState(() {
+                if (v != null && v.startsWith('card:')) {
+                  final cardId = v.substring(5);
+                  Map<String, dynamic>? card;
+                  for (final item in cards) {
+                    if (item['id'] == cardId) {
+                      card = item;
+                      break;
+                    }
+                  }
+                  _advanceCardId = cardId;
+                  _accountId = card?['account_id'] as String? ?? _accountId;
+                  _pocketId = null;
+                  _excludeFromBalance = false;
+                  _creditCardAccountId = null;
+                  return;
+                }
+                _advanceCardId = null;
                 _accountId = v;
+                if (_destinationAccountId == v) {
+                  _destinationAccountId = null;
+                }
+                _pocketId = null;
                 // A card PURCHASE is booked on the card's own account, so drop
                 // the card if it does not belong to the new account. A card
                 // PAYMENT is funded from any non-credit account: the card
@@ -775,14 +836,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                 if (_paidWithCreditCard &&
                     _creditCardAccountId != null &&
                     v != null) {
-                  final creditCardsAsync = ref.read(
-                    creditCardsWithDebtProvider,
-                  );
-                  final allCreditCards = creditCardsAsync.maybeWhen(
-                    data: (cards) => cards,
-                    orElse: () => <dynamic>[],
-                  );
-                  final cardBelongsToNewAccount = allCreditCards.any(
+                  final cardBelongsToNewAccount = cards.any(
                     (card) =>
                         card['id'] == _creditCardAccountId &&
                         card['account_id'] == v,
@@ -820,7 +874,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'A donde envías el dinero',
+          _advanceCardId == null
+              ? 'A donde envías el dinero'
+              : 'El banco recibe el dinero y la tarjeta queda debiendo el mismo valor',
           style: TextStyle(fontSize: 12, color: AppColors.textMuted),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -837,7 +893,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
               value: _destinationAccountId,
               isExpanded: true,
               items: accounts
-                  .where((a) => a.id != _accountId)
+                  .where((a) => _advanceCardId != null || a.id != _accountId)
                   .map(
                     (a) => DropdownMenuItem<String>(
                       value: a.id as String,
@@ -852,7 +908,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
             ),
           ),
         ),
-        if (_destinationAccountId != null) ...[
+        if (_destinationAccountId != null && _advanceCardId == null) ...[
           const SizedBox(height: AppSpacing.md),
           Text(
             'Bolsillo (opcional)',
@@ -1537,7 +1593,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       return;
     }
 
-    final cardForTx = _type == 'expense' && _paidWithCreditCard
+    final cardForTx = _type == 'transfer' && _advanceCardId != null
+        ? _advanceCardId
+        : _type == 'expense' && _paidWithCreditCard
         ? _creditCardAccountId
         : null;
 

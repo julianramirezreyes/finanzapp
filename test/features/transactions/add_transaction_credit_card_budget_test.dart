@@ -118,4 +118,17 @@ void main() {
       expect(installments.value, 3);
     },
   );
+
+  testWidgets('a transfer can start from a credit card', (tester) async {
+    await _pumpScreen(tester);
+
+    await tester.tap(find.text('Transferencia'));
+    await tester.pumpAndSettle();
+    final source = find.textContaining('Cash (');
+    await tester.ensureVisible(source);
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Visa · Tarjeta'), findsOneWidget);
+  });
 }
