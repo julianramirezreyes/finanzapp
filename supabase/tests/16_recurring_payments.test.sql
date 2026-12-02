@@ -140,7 +140,8 @@ select is((select array_agg(column_name::text order by column_name)
             where table_schema = 'public' and table_name = 'finanzapp_recurring_payments'
               and grantee = 'authenticated' and privilege_type = 'SELECT'),
   array['account_id', 'amount', 'budget_id', 'category', 'context', 'created_at', 'description', 'frequency', 'household_id',
-        'id', 'is_active', 'is_auto_confirm', 'last_executed_at', 'next_execution_date', 'start_date', 'user_id'],
+        'id', 'is_active', 'is_auto_confirm', 'last_executed_at', 'next_execution_date', 'start_date', 'user_id',
+        'vault_card_id'],
   'authenticated has column-level SELECT on every recurring payment column');
 select ok(not has_any_column_privilege('authenticated', 'public.finanzapp_recurring_payments', 'insert,update')
           and not has_table_privilege('authenticated', 'public.finanzapp_recurring_payments', 'delete'),

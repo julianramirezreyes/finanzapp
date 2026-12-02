@@ -2118,6 +2118,35 @@ rollback;
 6. C9.d (two-account E2E) is a later step, after C9.b: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close; the removed member's open session must get empty/forbidden.
 7. Rollback if needed (newest first, after a backup; no data is touched): `supabase/rollback/20250101000052_fz_household_items.down.sql`, `..._051_fz_snapshots.down.sql`, `..._050_fz_snapshot_legacy_search_path.down.sql`, `..._049_fz_settlements.down.sql`, `..._048_fz_periods.down.sql`, `..._047_fz_households.down.sql`, `..._046_fz_household_legacy_search_path.down.sql`. `FZ_DS_HOUSEHOLD` is still `http`.
 
+## Card cash advance and migration 059 (20250101000057, 20250101000059) - 059 NOT yet applied to production
+
+- 057 (credit card cash advance and card-paid recurring payments) is LIVE in production, applied by the user.
+- 057 relaxed the function checks but not the table constraint `check_transfer_self` from the baseline
+  (`account_id <> destination_account_id`). An advance from a card into an account of the SAME bank fails with
+  SQLSTATE 23514 in production until 059 is applied.
+- 059 drops and re-adds the constraint: same account is allowed only when `vault_card_id is not null and pocket_id is null`.
+  A NULL destination still passes; plain same-account transfers and same-account transfers with a pocket are still rejected.
+- Verified locally: `supabase db reset && supabase test db` (35 files, all green, incl. 32 and the new 34), down file and
+  re-apply (idempotent).
+
+### Production apply plan for 059 - user runs, NOT applied by the agent
+
+1. Backup first, same procedure as the previous sections (T0.7 / C9.c: dump from the Session pooler to `~/backups/finanzapp/<date>/`, verify).
+2. Apply with a lock timeout (existing rows already satisfy the stricter old check, so validation passes):
+
+```sql
+set lock_timeout = '5s';
+alter table public.finanzapp_transactions drop constraint if exists check_transfer_self;
+alter table public.finanzapp_transactions add constraint check_transfer_self
+  check (account_id <> destination_account_id
+         or (vault_card_id is not null and pocket_id is null));
+```
+
+3. Verify: `select pg_get_constraintdef(oid) from pg_constraint where conname='check_transfer_self';` must return
+   `CHECK (((account_id <> destination_account_id) OR ((vault_card_id IS NOT NULL) AND (pocket_id IS NULL))))`.
+4. Rollback: `supabase/rollback/20250101000059_fz_card_advance_same_account.down.sql`. It fails if same-account card
+   advances already exist; delete or move them first.
+
 ## T0.7 Production backup (2026-10-12)
 
 Taken by the user from their own terminal (Session pooler, IPv4; the direct `db.<ref>` host is IPv6-only and unreachable from this network). Stored OUTSIDE the repos in `~/backups/finanzapp/2026-10-12/` (contains user emails: never commit).
