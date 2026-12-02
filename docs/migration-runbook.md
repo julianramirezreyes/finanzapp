@@ -2118,7 +2118,7 @@ rollback;
 6. C9.d (two-account E2E) is a later step, after C9.b: invite -> accept -> shared budget split -> snapshot sync -> settle -> reopen -> remove member -> close; the removed member's open session must get empty/forbidden.
 7. Rollback if needed (newest first, after a backup; no data is touched): `supabase/rollback/20250101000052_fz_household_items.down.sql`, `..._051_fz_snapshots.down.sql`, `..._050_fz_snapshot_legacy_search_path.down.sql`, `..._049_fz_settlements.down.sql`, `..._048_fz_periods.down.sql`, `..._047_fz_households.down.sql`, `..._046_fz_household_legacy_search_path.down.sql`. `FZ_DS_HOUSEHOLD` is still `http`.
 
-## Card cash advance and migration 059 (20250101000057, 20250101000059) - 059 NOT yet applied to production
+## Card cash advance and migration 059 (20250101000057, 20250101000059) - 059 APPLIED to production 2026-12-01
 
 - 057 (credit card cash advance and card-paid recurring payments) is LIVE in production, applied by the user.
 - 057 relaxed the function checks but not the table constraint `check_transfer_self` from the baseline
@@ -2269,3 +2269,10 @@ Status: the dump contents were inspected with `pg_restore --list` while writing 
 - Other apps in the shared BDJR project (`mercapp_*`, `planning_web_*`) are outside these dumps except where `schema_public.sql` mentions them.
 - Data created after 2026-10-18 16:40 (backup time) exists only in production.
 - The `pre-http-removal` tag is local only: if this machine is lost it is lost too, unless it was pushed.
+
+### 059 applied to production (2026-12-01)
+
+Applied via Supabase MCP `execute_sql` (`set lock_timeout = '5s'` + drop/add of `check_transfer_self`, one call). Exception to the usual rule: NO fresh full backup was taken first, by the user's decision, because 059 changes one table constraint and touches no row (0 rows with account_id = destination_account_id beforehand; rollback is `supabase/rollback/20250101000059_fz_card_advance_same_account.down.sql`). The last full backup is `~/backups/finanzapp/2026-10-18-final` (stale for data).
+Pre-checks: original constraint present, 0 offending rows, 0 lock waiters, 1110 transactions (85 transfers), 27 accounts, 92 fz_* functions.
+After: constraint = `CHECK (((account_id <> destination_account_id) OR ((vault_card_id IS NOT NULL) AND (pocket_id IS NULL))))`, validated; counts unchanged.
+Functional check as the real user in a rolled-back transaction: a same-account card advance of 1000 credits the account once (+1000) and adds 1000 of card debt; a same-account transfer without a card is still rejected (FZ400). After the rollback: 1110 transactions, balance unchanged, 0 test rows.
