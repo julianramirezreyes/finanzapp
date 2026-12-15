@@ -2276,3 +2276,17 @@ Applied via Supabase MCP `execute_sql` (`set lock_timeout = '5s'` + drop/add of 
 Pre-checks: original constraint present, 0 offending rows, 0 lock waiters, 1110 transactions (85 transfers), 27 accounts, 92 fz_* functions.
 After: constraint = `CHECK (((account_id <> destination_account_id) OR ((vault_card_id IS NOT NULL) AND (pocket_id IS NULL))))`, validated; counts unchanged.
 Functional check as the real user in a rolled-back transaction: a same-account card advance of 1000 credits the account once (+1000) and adds 1000 of card debt; a same-account transfer without a card is still rejected (FZ400). After the rollback: 1110 transactions, balance unchanged, 0 test rows.
+
+## Quick accesses and migration 060 (20250101000060) - 060 APPLIED to production 2026-12-15
+
+- 060 adds `finanzapp_user_preferences` (one row per user, `quick_access jsonb`) so the dashboard "Accesos rápidos" survive reinstalling the app. RLS on, no table privileges for anon/authenticated, column SELECT for the owner only, writes only through `fz_get_quick_access()` / `fz_set_quick_access(jsonb)` (SECURITY DEFINER, search_path = '', auth.uid()).
+- The app keeps a per-user SharedPreferences cache; Supabase is the source on login. Without 060 the sync fails quietly and the local copy is used.
+- Rollback: `supabase/rollback/20250101000060_fz_user_preferences.down.sql` (drops the two RPCs and the table; the app falls back to the local copy).
+
+### 060 applied to production (2026-12-15)
+
+Applied via Supabase MCP `apply_migration` (name `fz_user_preferences`), user-approved. New table only, no existing row touched, so no fresh full backup was taken.
+After: table present with RLS enabled, policy `fz_user_preferences_select`, no table-level grants to anon/authenticated, column SELECT (user_id, quick_access, updated_at) for authenticated; both RPCs SECURITY DEFINER with search_path = '', EXECUTE for authenticated, not for anon.
+Functional check as the real user inside a rolled-back block: set then get returned the same object, 1 visible row; after the rollback the table has 0 rows.
+Security advisors: only the two expected `authenticated_security_definer_function_executable` warnings for the new RPCs (same intentional pattern as every other `fz_*` RPC). Performance advisors: nothing for this table.
+
