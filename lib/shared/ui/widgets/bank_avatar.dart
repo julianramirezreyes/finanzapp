@@ -58,6 +58,7 @@ class BankAvatar extends StatelessWidget {
     'payu',
     'dolarapp',
     'arq',
+    'lulobank', // wordmark lima (#E6FF00): desaparece sobre chip claro
   };
 
   /// Fondo del chip para logos OSCUROS: casi blanco, garantizado en ambos temas.

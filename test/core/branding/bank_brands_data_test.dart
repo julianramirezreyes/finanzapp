@@ -26,6 +26,7 @@ void main() {
       'arq': 'svg',
       'global66': 'png',
       'payu': 'png',
+      'lulobank': 'svg',
     };
 
     expectedExt.forEach((id, ext) {
@@ -36,9 +37,9 @@ void main() {
       });
     });
 
-    test('las 13 marcas con asset están cubiertas', () {
+    test('las 14 marcas con asset están cubiertas', () {
       final withAsset = kBankBrands.where((b) => b.asset != null).length;
-      expect(withAsset, 13);
+      expect(withAsset, 14);
     });
   });
 
