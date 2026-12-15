@@ -1,4 +1,5 @@
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
+import 'package:finanzapp_v2/features/investment_tools/presentation/investment_tools_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -101,6 +102,14 @@ class AppDrawer extends ConsumerWidget {
                   Icons.account_balance,
                   'Mis Cuentas',
                   '/accounts',
+                  null,
+                ),
+                _buildDrawerItem(
+                  context,
+                  Icons.insights_outlined,
+                  Icons.insights,
+                  'Herramientas de inversión',
+                  InvestmentToolsRoutes.hub,
                   null,
                 ),
                 const Divider(indent: AppSpacing.lg, endIndent: AppSpacing.lg),

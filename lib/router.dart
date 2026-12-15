@@ -6,6 +6,8 @@ import 'package:finanzapp_v2/features/auth/presentation/login_screen.dart';
 import 'package:finanzapp_v2/features/auth/presentation/register_screen.dart';
 import 'package:finanzapp_v2/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:finanzapp_v2/features/household/presentation/household_screen.dart';
+import 'package:finanzapp_v2/features/investment_tools/presentation/dividend_comparator_screen.dart';
+import 'package:finanzapp_v2/features/investment_tools/presentation/investment_tools_screen.dart';
 import 'package:finanzapp_v2/features/transactions/presentation/transactions_screen.dart';
 import 'package:finanzapp_v2/features/transactions/presentation/add_transaction_screen.dart';
 import 'package:finanzapp_v2/features/budgets/presentation/financial_planning_screen.dart';
@@ -114,6 +116,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/history/personal',
         builder: (context, state) => const PersonalHistoryScreen(),
+      ),
+      GoRoute(
+        path: InvestmentToolsRoutes.hub,
+        builder: (context, state) => const InvestmentToolsScreen(),
+        routes: [
+          GoRoute(
+            path: 'dividends',
+            builder: (context, state) => const DividendComparatorScreen(),
+          ),
+        ],
       ),
       GoRoute(
         path: '/automation',
