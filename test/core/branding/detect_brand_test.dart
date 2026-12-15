@@ -24,6 +24,11 @@ void main() {
       'Pibank': 'pibank',
       'Trii': 'trii',
       'DolarApp': 'dolarapp',
+      'LuloBank': 'lulobank',
+      'Lulo Bank': 'lulobank',
+      'lulo': 'lulobank',
+      'LULO BANK': 'lulobank',
+      'Mi Lulo': 'lulobank',
     };
 
     cases.forEach((input, expectedId) {
@@ -39,6 +44,7 @@ void main() {
     final negatives = <String>[
       'mipaypalito', // paypal NO matchea dentro (word)
       'marqueta', // arq NO matchea dentro (word)
+      'tulopez', // lulo NO matchea dentro (word)
       'menu', // nu NO matchea dentro (exact)
       'banco x raro',
       'mi banco desconocido',

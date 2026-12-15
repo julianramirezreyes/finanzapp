@@ -144,6 +144,18 @@ void main() {
       expect(chipColorOf(tester), BankAvatar.lightLogoChipColor);
     });
 
+    testWidgets('logo CLARO (LuloBank) renderiza SVG con chip OSCURO',
+        (tester) async {
+      await pump(
+        tester,
+        const BankAvatar(name: 'LuloBank', type: 'savings'),
+        brightness: Brightness.light,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SvgPicture), findsOneWidget);
+      expect(chipColorOf(tester), BankAvatar.lightLogoChipColor);
+    });
+
     testWidgets('logo CLARO (PayU) usa chip OSCURO', (tester) async {
       await pump(
         tester,

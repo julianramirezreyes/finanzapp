@@ -142,8 +142,26 @@ const List<BankBrand> kBankBrands = [
     asset: 'assets/brands/payu.png',
     matchers: [BrandMatcher('payu')], // word
   ),
+  // Lulo Bank (Colombia): wordmark "lulo" lima (#E6FF00) del sitio oficial
+  // lulobank.com (logo-footer.svg, sin el ®) + navy #121622 (theme-color del
+  // sitio). Logo CLARO -> chip oscuro (ver BankAvatar._lightLogos). Alias:
+  // 'LuloBank', 'Lulo Bank', 'lulo', 'Mi Lulo'. 'lulo' como palabra para no
+  // matchear dentro de otra palabra (ej. 'tulopez').
+  BankBrand(
+    id: 'lulobank',
+    displayName: 'Lulo Bank',
+    primary: Color(0xFFE6FF00),
+    secondary: Color(0xFF121622),
+    accent: Color(0xFF121622),
+    asset: 'assets/brands/lulobank.svg',
+    matchers: [
+      BrandMatcher('lulobank', MatchKind.contains), // 'LuloBank' pegado
+      BrandMatcher('lulo bank', MatchKind.contains), // ya normalizado
+      BrandMatcher('lulo'), // word
+    ],
+  ),
   // --- Extensible: agregar entidades nuevas como una línea de datos arriba ---
-  // BancoDeBogota, BBVA, Scotiabank Colpatria, Lulo, RappiPay, Ualá, Wise...
+  // BancoDeBogota, BBVA, Scotiabank Colpatria, RappiPay, Ualá, Wise...
 ];
 
 /// Normaliza un nombre para comparación: minúsculas + sin acentos (sustitución

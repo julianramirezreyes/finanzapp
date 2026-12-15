@@ -23,10 +23,11 @@ void main() {
     'assets/brands/arq.svg',
     'assets/brands/global66.png',
     'assets/brands/payu.png',
+    'assets/brands/lulobank.svg',
   ];
 
   group('L.2 [auto] assets de marca bundleados', () {
-    test('los 13 archivos existen en disco', () {
+    test('los 14 archivos existen en disco', () {
       for (final path in expectedAssets) {
         expect(
           File(path).existsSync(),
