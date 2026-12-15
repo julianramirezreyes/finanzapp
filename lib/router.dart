@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:finanzapp_v2/core/navigation/app_sections.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/accounts_screen.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/auth/presentation/login_screen.dart';
@@ -61,14 +62,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/splash',
         builder: (context, state) => const SplashScreen(),
       ),
-      GoRoute(path: '/', builder: (context, state) => const DashboardScreen()),
+      GoRoute(path: AppSections.resumen.path, builder: (context, state) => const DashboardScreen()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
         path: '/register',
         builder: (context, state) => const RegisterScreen(),
       ),
       GoRoute(
-        path: '/accounts',
+        path: AppSections.cuentas.path,
         builder: (context, state) => const AccountsScreen(),
         routes: [
           GoRoute(
@@ -92,7 +93,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
-        path: '/transactions',
+        path: AppSections.historial.path,
         builder: (context, state) => const TransactionsScreen(),
         routes: [
           GoRoute(
@@ -105,20 +106,20 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
-        path: '/household',
+        path: AppSections.hogar.path,
         builder: (context, state) => const HouseholdScreen(),
       ),
       GoRoute(
-        path: '/budgets',
+        path: AppSections.metas.path,
         builder: (context, state) => const FinancialPlanningScreen(),
       ),
-      GoRoute(path: '/tax', builder: (context, state) => const TaxScreen()),
+      GoRoute(path: AppSections.declaracion.path, builder: (context, state) => const TaxScreen()),
       GoRoute(
-        path: '/assets',
+        path: AppSections.activos.path,
         builder: (context, state) => const AssetsScreen(),
       ),
       GoRoute(
-        path: '/trades',
+        path: AppSections.compraVenta.path,
         builder: (context, state) => const TradeScreen(),
       ),
       GoRoute(
@@ -139,7 +140,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const PersonalHistoryScreen(),
       ),
       GoRoute(
-        path: InvestmentToolsRoutes.hub,
+        path: AppSections.inversion.path,
         builder: (context, state) => const InvestmentToolsScreen(),
         routes: [
           GoRoute(
@@ -149,11 +150,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
-        path: '/automation',
+        path: AppSections.automatico.path,
         builder: (context, state) => const RecurringPaymentsScreen(),
       ),
       GoRoute(
-        path: '/settings',
+        path: AppSections.configuracion.path,
         builder: (context, state) => const SettingsScreen(),
       ),
     ],

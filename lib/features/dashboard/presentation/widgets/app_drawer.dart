@@ -1,5 +1,5 @@
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
-import 'package:finanzapp_v2/features/investment_tools/presentation/investment_tools_screen.dart';
+import 'package:finanzapp_v2/core/navigation/app_sections.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -64,96 +64,21 @@ class AppDrawer extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
               children: [
-                _buildDrawerItem(
-                  context,
-                  Icons.dashboard_outlined,
-                  Icons.dashboard,
-                  'Resumen',
-                  '/',
-                  AppColors.primary,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.people_outlined,
-                  Icons.people,
-                  'Hogar',
-                  '/household',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.savings_outlined,
-                  Icons.savings,
-                  'Metas y Presupuestos',
-                  '/budgets',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.history_outlined,
-                  Icons.history,
-                  'Historial de Transacciones',
-                  '/transactions',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.account_balance_outlined,
-                  Icons.account_balance,
-                  'Mis Cuentas',
-                  '/accounts',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.insights_outlined,
-                  Icons.insights,
-                  'Herramientas de inversión',
-                  InvestmentToolsRoutes.hub,
-                  null,
-                ),
-                const Divider(indent: AppSpacing.lg, endIndent: AppSpacing.lg),
-                _buildDrawerItem(
-                  context,
-                  Icons.autorenew,
-                  Icons.autorenew,
-                  'Pagos Automáticos',
-                  '/automation',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.account_balance_wallet_outlined,
-                  Icons.account_balance_wallet,
-                  'Activos y Patrimonio',
-                  '/assets',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.storefront_outlined,
-                  Icons.storefront,
-                  'Compra y venta',
-                  '/trades',
-                  null,
-                ),
-                const Divider(indent: AppSpacing.lg, endIndent: AppSpacing.lg),
-                _buildDrawerItem(
-                  context,
-                  Icons.settings_outlined,
-                  Icons.settings,
-                  'Configuración',
-                  '/settings',
-                  null,
-                ),
-                _buildDrawerItem(
-                  context,
-                  Icons.assignment_outlined,
-                  Icons.assignment,
-                  'Declaración de Renta',
-                  '/tax',
-                  null,
-                ),
+                for (final (i, section) in appSections.indexed) ...[
+                  if (i > 0 && appSections[i - 1].group != section.group)
+                    const Divider(
+                      indent: AppSpacing.lg,
+                      endIndent: AppSpacing.lg,
+                    ),
+                  _buildDrawerItem(
+                    context,
+                    section.icon,
+                    section.selectedIcon,
+                    section.label,
+                    section.path,
+                    section == AppSections.resumen ? AppColors.primary : null,
+                  ),
+                ],
               ],
             ),
           ),

@@ -10,6 +10,8 @@ import 'package:finanzapp_v2/features/household/presentation/household_history_s
     show householdSnapshotProvider;
 import 'package:finanzapp_v2/features/dashboard/presentation/net_worth_visibility.dart';
 import 'package:finanzapp_v2/features/dashboard/presentation/widgets/app_drawer.dart';
+import 'package:finanzapp_v2/features/dashboard/presentation/quick_access_controller.dart';
+import 'package:finanzapp_v2/features/dashboard/domain/quick_access_selection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,60 +28,6 @@ import 'package:finanzapp_v2/shared/ui/widgets/account_with_pockets_tile.dart';
 import 'package:finanzapp_v2/shared/ui/widgets/action_chip.dart' as app_ui;
 import 'package:finanzapp_v2/shared/ui/widgets/app_skeleton.dart';
 import 'package:finanzapp_v2/shared/ui/animations/fade_slide.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
-class _QuickActionsNotifier extends StateNotifier<AsyncValue<List<String>>> {
-  _QuickActionsNotifier() : super(const AsyncValue.loading()) {
-    _loadFromStorage();
-  }
-
-  static const _storageKey = 'quick_actions_enabled';
-  static const _tradesSeenKey = 'quick_actions_seen_trades';
-
-  static const List<String> _defaultActions = [
-    'Historial',
-    'Metas',
-    'Hogar',
-    'Automático',
-    'Activos',
-    'Compra y venta',
-    'Declaración',
-  ];
-
-  Future<void> _loadFromStorage() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getStringList(_storageKey);
-    final actions = (saved != null && saved.isNotEmpty)
-        ? List<String>.from(saved)
-        : List<String>.from(_defaultActions);
-    // People who already saved their shortcuts never saw this one. Turn it
-    // on once; if they switch it off afterwards, that choice stays.
-    if (prefs.getBool(_tradesSeenKey) != true) {
-      if (!actions.contains('Compra y venta')) {
-        actions.add('Compra y venta');
-      }
-      await prefs.setStringList(_storageKey, actions);
-      await prefs.setBool(_tradesSeenKey, true);
-    }
-    state = AsyncValue.data(actions);
-  }
-
-  void setActions(List<String> actions) {
-    state = AsyncValue.data(List<String>.from(actions));
-  }
-
-  Future<void> persistActions(List<String> actions) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_storageKey, List<String>.from(actions));
-  }
-}
-
-final quickActionsStateProvider =
-    StateNotifierProvider<_QuickActionsNotifier, AsyncValue<List<String>>>((
-      ref,
-    ) {
-      return _QuickActionsNotifier();
-    });
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -87,7 +35,7 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final dashboardAsync = ref.watch(dashboardProvider);
-    final quickActionsAsync = ref.watch(quickActionsStateProvider);
+    final quickActionsAsync = ref.watch(quickAccessProvider);
 
     ref.listen(pendingPaymentsProvider, (previous, next) {
       next.whenData((payments) {
@@ -455,7 +403,7 @@ class DashboardScreen extends ConsumerWidget {
   Widget _buildQuickActionsSection(
     BuildContext context,
     WidgetRef ref,
-    AsyncValue<List<String>> quickActionsAsync,
+    AsyncValue<QuickAccessSelection> quickActionsAsync,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -472,68 +420,33 @@ class DashboardScreen extends ConsumerWidget {
             IconButton(
               icon: const Icon(Icons.edit_outlined, size: 20),
               tooltip: 'Personalizar',
-              onPressed: () => _showQuickActionsConfig(context, ref),
+              // Solo con la selección ya cargada: abrir antes partía de los
+              // valores por defecto y podía guardarlos encima de lo guardado.
+              onPressed: quickActionsAsync.hasValue
+                  ? () => _showQuickActionsConfig(context, ref)
+                  : null,
             ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),
         quickActionsAsync.when(
-          data: (enabledActions) {
-            if (enabledActions.isEmpty) {
+          data: (selection) {
+            final visible = selection.visibleSections(
+              ref.watch(appSectionsProvider),
+            );
+            if (visible.isEmpty) {
               return const Center(child: Text('No hay accesos visibles.'));
             }
-
-            final allActions = [
-              app_ui.ActionChipData(
-                icon: Icons.history,
-                label: 'Historial',
-                onTap: () => context.push('/transactions'),
-              ),
-              app_ui.ActionChipData(
-                icon: Icons.savings,
-                label: 'Metas',
-                onTap: () => context.push('/budgets'),
-              ),
-              app_ui.ActionChipData(
-                icon: Icons.people,
-                label: 'Hogar',
-                onTap: () => context.push('/household'),
-              ),
-              app_ui.ActionChipData(
-                icon: Icons.autorenew,
-                label: 'Automático',
-                onTap: () => context.push('/automation'),
-              ),
-              app_ui.ActionChipData(
-                icon: Icons.account_balance,
-                label: 'Activos',
-                onTap: () => context.push('/assets'),
-              ),
-              app_ui.ActionChipData(
-                icon: Icons.storefront,
-                label: 'Compra y venta',
-                onTap: () => context.push('/trades'),
-              ),
-              app_ui.ActionChipData(
-                icon: Icons.assignment,
-                label: 'Declaración',
-                onTap: () => context.push('/tax'),
-              ),
-            ];
-
-            final visibleActions = allActions
-                .where((a) => enabledActions.contains(a.label))
-                .toList();
 
             return Wrap(
               spacing: AppSpacing.sm,
               runSpacing: AppSpacing.sm,
-              children: visibleActions
+              children: visible
                   .map(
-                    (action) => app_ui.AppActionChip(
-                      icon: action.icon,
-                      label: action.label,
-                      onTap: action.onTap,
+                    (section) => app_ui.AppActionChip(
+                      icon: section.selectedIcon,
+                      label: section.shortLabel,
+                      onTap: () => context.push(section.path),
                     ),
                   )
                   .toList(),
@@ -615,61 +528,46 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   void _showQuickActionsConfig(BuildContext context, WidgetRef ref) {
-    final currentActions = List<String>.from(
-      ref.read(quickActionsStateProvider).value ??
-          _QuickActionsNotifier._defaultActions,
-    );
-    final allLabels = _QuickActionsNotifier._defaultActions;
+    final sections = [
+      for (final s in ref.read(appSectionsProvider))
+        if (s.quickAccess) s,
+    ];
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setState) {
+        return Consumer(
+          builder: (context, ref, _) {
+            final selection = ref.watch(quickAccessProvider).valueOrNull;
             return AlertDialog(
               title: const Text('Personalizar Accesos'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  children: allLabels.map((label) {
-                    final isSelected = currentActions.contains(label);
+                  children: sections.map((section) {
                     return CheckboxListTile(
-                      title: Text(label),
-                      value: isSelected,
-                      onChanged: (bool? value) {
-                        setState(() {
-                          if (value == true) {
-                            if (!currentActions.contains(label)) {
-                              currentActions.add(label);
-                            }
-                          } else {
-                            currentActions.remove(label);
-                          }
-                          currentActions.sort(
-                            (a, b) => allLabels
-                                .indexOf(a)
-                                .compareTo(allLabels.indexOf(b)),
-                          );
-                          ref
-                              .read(quickActionsStateProvider.notifier)
-                              .setActions(currentActions);
-                        });
-                        ref
-                            .read(quickActionsStateProvider.notifier)
-                            .persistActions(currentActions);
-                      },
+                      secondary: Icon(section.selectedIcon),
+                      title: Text(section.shortLabel),
+                      value: selection?.isEnabled(section.id) ?? false,
+                      onChanged: selection == null
+                          ? null
+                          : (bool? value) {
+                              ref
+                                  .read(quickAccessProvider.notifier)
+                                  .setEnabled(section.id, value: value == true);
+                            },
                     );
                   }).toList(),
                 ),
               ),
               actions: [
                 TextButton(
-                  onPressed: () async {
-                    await ref
-                        .read(quickActionsStateProvider.notifier)
-                        .persistActions(currentActions);
-                    if (context.mounted) Navigator.pop(context);
+                  onPressed: () {
+                    // Ya quedó guardado en el teléfono con cada cambio; esto
+                    // lo sube a tu cuenta sin bloquear el cierre.
+                    ref.read(quickAccessProvider.notifier).syncNow();
+                    Navigator.pop(context);
                   },
                   child: const Text('Listo'),
                 ),
