@@ -8,6 +8,7 @@ import 'package:finanzapp_v2/features/accounts/domain/pocket.dart';
 import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
 import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/pay_debt_dialog.dart';
+import 'package:finanzapp_v2/features/bank_movements/presentation/widgets/bank_movements_preview_section.dart';
 import 'package:finanzapp_v2/features/transactions/data/pay_credit_card_provider.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:flutter/material.dart';
@@ -190,6 +191,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                     onAddItem: () => _showAddItemDialog(context),
                   ),
                 ),
+                const SizedBox(height: AppSpacing.lg),
+                _buildMovementsSection(),
               ],
             ),
           );
@@ -211,7 +214,6 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
               if (hasCreditCards) _buildDebtPanel(debtAsync, isDark),
 
               const SizedBox(height: AppSpacing.lg),
-
               Text(
                 'Tarjetas y Cuentas',
                 style: TextStyle(
@@ -250,6 +252,10 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                   );
                 },
               ),
+              const SizedBox(height: AppSpacing.lg),
+              const Divider(),
+              const SizedBox(height: AppSpacing.md),
+              _buildMovementsSection(),
             ],
           ),
         );
@@ -477,6 +483,13 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildMovementsSection() {
+    return BankMovementsPreviewSection(
+      accountId: widget.accountId,
+      accountName: widget.accountName,
     );
   }
 

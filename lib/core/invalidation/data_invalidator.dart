@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
+import 'package:finanzapp_v2/features/bank_movements/data/bank_movements_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budgets_provider.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
@@ -41,6 +42,7 @@ Set<ProviderOrFamily> providersFor(Set<DataMutation> scope) {
           personalHistoryProvider,
           budgetsListProvider,
           householdSnapshotProvider,
+          bankMovementsProvider,
         ]);
       case DataMutation.debtEffects:
         result.addAll(<ProviderOrFamily>[
