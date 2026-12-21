@@ -41,12 +41,17 @@ class BrandedVaultHeader extends StatelessWidget {
   /// Callback del back arrow. Si es null, no se muestra el arrow.
   final VoidCallback? onBack;
 
+  /// Acción opcional alineada a la derecha de la fila del back arrow
+  /// (p. ej. el botón "Ajustar saldo").
+  final Widget? trailing;
+
   const BrandedVaultHeader({
     super.key,
     required this.name,
     this.subtitle,
     this.total,
     this.onBack,
+    this.trailing,
   });
 
   @override
@@ -108,18 +113,26 @@ class BrandedVaultHeader extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     // Fila superior: back arrow a la izquierda.
-                    if (onBack != null)
+                    if (onBack != null || trailing != null)
                       SizedBox(
                         height: AppSpacing.touchTarget,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: IconButton(
-                            onPressed: onBack,
-                            color: onBrand,
-                            icon: const Icon(Icons.arrow_back_ios_new),
-                            iconSize: AppSpacing.iconSizeMedium - 4,
-                            tooltip: 'Volver',
-                          ),
+                        child: Row(
+                          children: [
+                            if (onBack != null)
+                              IconButton(
+                                onPressed: onBack,
+                                color: onBrand,
+                                icon: const Icon(Icons.arrow_back_ios_new),
+                                iconSize: AppSpacing.iconSizeMedium - 4,
+                                tooltip: 'Volver',
+                              ),
+                            const Spacer(),
+                            if (trailing != null)
+                              IconTheme.merge(
+                                data: IconThemeData(color: onBrand),
+                                child: trailing!,
+                              ),
+                          ],
                         ),
                       ),
                     // Logo limpio en chip + nombre grande.

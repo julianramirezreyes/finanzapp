@@ -4,7 +4,9 @@ import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/features/accounts/data/vault_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/pocket_repository.dart';
+import 'package:finanzapp_v2/features/accounts/domain/balance_adjustment.dart';
 import 'package:finanzapp_v2/features/accounts/domain/pocket.dart';
+import 'package:finanzapp_v2/features/accounts/presentation/adjust_balance_sheet.dart';
 import 'package:finanzapp_v2/features/accounts/domain/vault_item.dart';
 import 'package:finanzapp_v2/shared/format/cop_amount.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/pay_debt_dialog.dart';
@@ -133,21 +135,23 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     var type = widget.accountType;
     var balance = widget.accountBalance;
 
-    if (type == null || balance == null) {
-      final accountsAsync = ref.watch(accountsListProvider);
-      final account = accountsAsync.maybeWhen(
-        data: (accounts) {
-          for (final a in accounts) {
-            if (a.id == widget.accountId) return a;
-          }
-          return null;
-        },
-        orElse: () => null,
-      );
-      if (account != null) {
-        type ??= account.type;
-        balance ??= account.balance;
-      }
+    // Siempre se observa la lista de cuentas: el saldo pasado por parámetro es
+    // una foto del momento de navegar, y tras un movimiento (p. ej. "Ajustar
+    // saldo") el header debe reflejar el saldo actualizado.
+    final accountsAsync = ref.watch(accountsListProvider);
+    final account = accountsAsync.maybeWhen(
+      data: (accounts) {
+        for (final a in accounts) {
+          if (a.id == widget.accountId) return a;
+        }
+        return null;
+      },
+      orElse: () => null,
+    );
+    if (account != null) {
+      type ??= account.type;
+      // El valor vivo manda sobre el parámetro inicial.
+      balance = account.balance;
     }
 
     return (type: type, balance: balance);
@@ -274,6 +278,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
             subtitle: subtitle,
             total: total,
             onBack: () => Navigator.of(context).maybePop(),
+            trailing: meta.balance == null
+                ? null
+                : _AdjustBalanceButton(
+                    onPressed: () => _openAdjustBalance(meta.balance!),
+                  ),
           ),
           // Body con wash de marca SIN watermark (showLogo:false) para no
           // duplicar la marca de agua que ya trae el header.
@@ -483,6 +492,29 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _openAdjustBalance(double currentBalance) async {
+    final pockets = ref.read(pocketsProvider(widget.accountId)).valueOrNull;
+    final pocketsTotal =
+        pockets?.fold<double>(0, (sum, p) => sum + p.balance) ?? 0;
+    final result = await showAdjustBalanceSheet(
+      context,
+      accountId: widget.accountId,
+      accountName: widget.accountName,
+      currentBalance: currentBalance,
+      pocketsTotal: pocketsTotal,
+    );
+    if (result == null || !mounted) return;
+    final sign = result.kind == BalanceAdjustmentKind.income ? '+' : '-';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Saldo ajustado a ${formatAdjustmentMoney(result.targetBalance)} '
+          '($sign${formatAdjustmentMoney(result.amount)})',
+        ),
+      ),
     );
   }
 
@@ -1747,6 +1779,34 @@ class _VaultItemCardState extends ConsumerState<_VaultItemCard> {
       context: context,
       builder: (context) =>
           _VaultItemEditDialog(accountId: widget.accountId, item: item),
+    );
+  }
+}
+
+/// Botón tipo "píldora" del header de la cuenta para abrir "Ajustar saldo".
+/// Usa el mismo color de texto adaptativo del header (oscuro sobre marcas
+/// claras como el amarillo de Bancolombia/Pibank, blanco sobre marcas oscuras).
+class _AdjustBalanceButton extends StatelessWidget {
+  const _AdjustBalanceButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final onBrand =
+        IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface;
+    return TextButton.icon(
+      key: const Key('adjust-balance-button'),
+      onPressed: onPressed,
+      icon: const Icon(Icons.tune_rounded, size: 18),
+      label: const Text('Ajustar saldo'),
+      style: TextButton.styleFrom(
+        foregroundColor: onBrand,
+        backgroundColor: onBrand.withValues(alpha: 0.14),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        shape: const StadiumBorder(),
+        visualDensity: VisualDensity.compact,
+      ),
     );
   }
 }
