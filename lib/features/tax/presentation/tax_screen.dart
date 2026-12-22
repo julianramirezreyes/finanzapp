@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/tax/data/tax_repository.dart';
 import 'package:finanzapp_v2/features/tax/domain/tax_status.dart';
 import 'package:finanzapp_v2/shared/format/cop_amount.dart';
@@ -57,7 +58,10 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
       body: taxStatusAsync.when(
         data: (status) {
           return ListView(
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: scrollPaddingWithBottomInset(
+              context,
+              const EdgeInsets.all(AppSpacing.lg),
+            ),
             children: [
               FadeSlideTransition(
                 child: _buildSummaryCard(context, status, currencyFormat),

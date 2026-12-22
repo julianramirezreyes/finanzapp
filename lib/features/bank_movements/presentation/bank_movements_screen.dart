@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'dart:async';
 
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
@@ -199,7 +200,10 @@ class _BankMovementsScreenState extends ConsumerState<BankMovementsScreen> {
             ],
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.xxl),
+              padding: scrollPaddingWithBottomInset(
+                context,
+                const EdgeInsets.all(AppSpacing.xxl),
+              ),
               child: Center(
                 child: hasMore
                     ? const SizedBox(

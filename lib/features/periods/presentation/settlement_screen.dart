@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/features/periods/data/period_repository.dart';
 import 'package:finanzapp_v2/features/periods/data/periods_provider.dart';
@@ -108,7 +109,10 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
           }
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: scrollPaddingWithBottomInset(
+              context,
+              const EdgeInsets.all(AppSpacing.lg),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

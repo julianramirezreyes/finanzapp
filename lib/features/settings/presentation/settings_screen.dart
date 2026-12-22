@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/settings/presentation/widgets/theme_toggle_card.dart';
 import 'package:flutter/material.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
@@ -17,8 +18,11 @@ class SettingsScreen extends StatelessWidget {
             ? AppColors.surfaceDark
             : AppColors.surfaceLight,
       ),
-      body: const SingleChildScrollView(
-        padding: EdgeInsets.all(AppSpacing.md),
+      body: SingleChildScrollView(
+        padding: scrollPaddingWithBottomInset(
+          context,
+          const EdgeInsets.all(AppSpacing.md),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [ThemeToggleCard()],

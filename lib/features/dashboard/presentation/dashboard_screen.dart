@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/assets/data/asset_repository.dart';
 import 'package:finanzapp_v2/features/dashboard/data/dashboard_provider.dart';
 import 'package:finanzapp_v2/features/automation/data/automation_repository.dart';
@@ -97,7 +98,11 @@ class DashboardScreen extends ConsumerWidget {
               await ref.read(dashboardProvider.future);
             },
             child: ListView(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+              padding: scrollPaddingWithBottomInset(
+                context,
+                const EdgeInsets.all(AppSpacing.lg),
+                fab: true,
+              ),
               children: [
                 FadeSlideTransition(
                   child: _buildBalanceCard(
@@ -224,7 +229,10 @@ class DashboardScreen extends ConsumerWidget {
             Expanded(
               child: dashboardAsync.when(
                 data: (data) => ListView(
-                  padding: const EdgeInsets.all(AppSpacing.xxxl),
+                  padding: scrollPaddingWithBottomInset(
+                    context,
+                    const EdgeInsets.all(AppSpacing.xxxl),
+                  ),
                   children: [
                     Text(
                       'Resumen Financiero',

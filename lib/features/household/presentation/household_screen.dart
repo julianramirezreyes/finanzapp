@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/household/data/household_provider.dart';
 import 'package:finanzapp_v2/features/household/data/household_repository.dart';
 import 'package:finanzapp_v2/features/household/presentation/household_history_screen.dart';
@@ -75,7 +76,10 @@ class _HouseholdScreenState extends ConsumerState<HouseholdScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Gestión del Hogar')),
       body: Padding(
-        padding: const EdgeInsets.all(AppSpacing.lg),
+        padding: scrollPaddingWithBottomInset(
+          context,
+          const EdgeInsets.all(AppSpacing.lg),
+        ),
         child: householdAsync.when(
           data: (household) {
             if (household == null) {

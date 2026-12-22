@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/features/history/data/history_provider.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
@@ -72,7 +73,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           final accountsById = {for (final a in accounts) a.id: a};
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: scrollPaddingWithBottomInset(
+              context,
+              const EdgeInsets.all(AppSpacing.lg),
+              fab: true,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

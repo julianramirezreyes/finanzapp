@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
@@ -125,11 +126,14 @@ class _AdjustBalanceSheetState extends ConsumerState<AdjustBalanceSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.xl,
-          0,
-          AppSpacing.xl,
-          AppSpacing.xl,
+        padding: scrollPaddingWithBottomInset(
+          context,
+          const EdgeInsets.fromLTRB(
+            AppSpacing.xl,
+            0,
+            AppSpacing.xl,
+            AppSpacing.xl,
+          ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

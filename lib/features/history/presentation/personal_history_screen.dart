@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/history/data/history_provider.dart';
 import 'package:finanzapp_v2/features/transactions/domain/transaction.dart';
 import 'package:flutter/material.dart';
@@ -64,7 +65,10 @@ class _PersonalHistoryScreenState extends ConsumerState<PersonalHistoryScreen> {
           );
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: scrollPaddingWithBottomInset(
+              context,
+              const EdgeInsets.all(AppSpacing.lg),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

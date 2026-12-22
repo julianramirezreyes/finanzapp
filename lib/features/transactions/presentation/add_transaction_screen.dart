@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
@@ -154,12 +155,15 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
           }
 
           return SingleChildScrollView(
-            padding: EdgeInsets.only(
-              left: AppSpacing.lg,
-              right: AppSpacing.lg,
-              top: AppSpacing.lg,
-              bottom:
-                  MediaQuery.of(context).viewInsets.bottom + AppSpacing.xxxl,
+            padding: scrollPaddingWithBottomInset(
+              context,
+              EdgeInsets.only(
+                left: AppSpacing.lg,
+                right: AppSpacing.lg,
+                top: AppSpacing.lg,
+                bottom:
+                    MediaQuery.of(context).viewInsets.bottom + AppSpacing.xxxl,
+              ),
             ),
             child: Form(
               key: _formKey,

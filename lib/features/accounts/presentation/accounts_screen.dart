@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/accounts/data/account_repository.dart';
 import 'package:finanzapp_v2/features/accounts/data/accounts_provider.dart';
 import 'package:finanzapp_v2/features/accounts/presentation/reorder_accounts_action.dart';
@@ -34,7 +35,11 @@ class AccountsScreen extends ConsumerWidget {
                 onAction: () => _showCreateDialog(context, ref),
               )
             : ReorderableListView.builder(
-                padding: const EdgeInsets.all(AppSpacing.lg),
+                padding: scrollPaddingWithBottomInset(
+                  context,
+                  const EdgeInsets.all(AppSpacing.lg),
+                  fab: true,
+                ),
                 itemCount: accounts.length,
                 onReorder: (oldIndex, newIndex) {
                   reorderAccountsAction(

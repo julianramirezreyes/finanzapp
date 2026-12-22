@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/core/theme/app_typography.dart';
@@ -327,7 +328,10 @@ class _TradeDetailScreenState extends ConsumerState<TradeDetailScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(AppSpacing.lg),
+        padding: scrollPaddingWithBottomInset(
+          context,
+          const EdgeInsets.all(AppSpacing.lg),
+        ),
         children: [
           AppCard(
             child: Column(

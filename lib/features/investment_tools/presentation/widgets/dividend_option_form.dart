@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/core/theme/app_typography.dart';
@@ -120,7 +121,7 @@ class _DividendOptionFormState extends State<DividendOptionForm> {
         AppSpacing.xl,
         0,
         AppSpacing.xl,
-        AppSpacing.xl + bottomInset,
+        AppSpacing.xl + bottomInset + systemBottomInset(context),
       ),
       child: Form(
         key: _formKey,

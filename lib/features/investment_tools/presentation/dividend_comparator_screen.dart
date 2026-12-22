@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/core/theme/app_typography.dart';
@@ -65,11 +66,14 @@ class _ComparatorBody extends ConsumerWidget {
     final notifier = ref.read(dividendComparatorProvider.notifier);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.lg,
-        AppSpacing.lg,
-        AppSpacing.xxxxl + AppSpacing.xxxl,
+      padding: scrollPaddingWithBottomInset(
+        context,
+        const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.lg,
+          AppSpacing.lg,
+          AppSpacing.xxxxl + AppSpacing.xxxl,
+        ),
       ),
       children: [
         _GlobalInputsCard(

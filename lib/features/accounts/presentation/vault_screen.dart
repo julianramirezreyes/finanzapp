@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'dart:convert';
 import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
@@ -182,7 +183,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
 
         if (items.isEmpty) {
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: scrollPaddingWithBottomInset(
+              context,
+              const EdgeInsets.all(AppSpacing.lg),
+              fab: true,
+            ),
             child: Column(
               children: [
                 if (hasCreditCards) _buildDebtPanel(debtAsync, isDark),
@@ -205,7 +210,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
         final orderedItems = _applySavedOrder(items);
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpacing.lg),
+          padding: scrollPaddingWithBottomInset(
+            context,
+            const EdgeInsets.all(AppSpacing.lg),
+            fab: true,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

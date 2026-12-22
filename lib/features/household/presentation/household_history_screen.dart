@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/data/data_failure.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
@@ -1862,7 +1863,9 @@ class _SplitConfigSheetState extends State<_SplitConfigSheet> {
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
+        bottom:
+            MediaQuery.of(context).viewInsets.bottom +
+            systemBottomInset(context),
         left: AppSpacing.xl,
         right: AppSpacing.xl,
         top: AppSpacing.xl,

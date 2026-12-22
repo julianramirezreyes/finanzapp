@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/auth/presentation/auth_controller.dart';
 import 'package:finanzapp_v2/core/navigation/app_sections.dart';
 import 'package:flutter/material.dart';
@@ -62,7 +63,10 @@ class AppDrawer extends ConsumerWidget {
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              padding: scrollPaddingWithBottomInset(
+                context,
+                const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              ),
               children: [
                 for (final (i, section) in appSections.indexed) ...[
                   if (i > 0 && appSections[i - 1].group != section.group)

@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -93,8 +94,9 @@ class BudgetHistoryScreen extends ConsumerWidget {
                 final sorted = [...txs]
                   ..sort((a, b) => b.date.compareTo(a.date));
                 return ListView.builder(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
+                  padding: scrollPaddingWithBottomInset(
+                    context,
+                    const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                   ),
                   itemCount: sorted.length,
                   itemBuilder: (context, i) {

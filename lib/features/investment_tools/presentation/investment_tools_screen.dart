@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/core/theme/app_typography.dart';
@@ -53,7 +54,10 @@ class InvestmentToolsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Herramientas de inversión')),
       body: ListView(
-        padding: const EdgeInsets.all(AppSpacing.lg),
+        padding: scrollPaddingWithBottomInset(
+          context,
+          const EdgeInsets.all(AppSpacing.lg),
+        ),
         children: [
           Text(
             'Calculadoras para decidir dónde poner tu plata.',

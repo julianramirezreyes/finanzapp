@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/theme/app_colors.dart';
 import 'package:finanzapp_v2/core/theme/app_spacing.dart';
 import 'package:finanzapp_v2/core/theme/app_typography.dart';
@@ -69,7 +70,10 @@ class _TradeScreenState extends ConsumerState<TradeScreen> {
             children: [
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  padding: scrollPaddingWithBottomInset(
+                    context,
+                    const EdgeInsets.all(AppSpacing.lg),
+                  ),
                   children: [
                     _TotalsCard(totals: totals, currency: currency),
                     const SizedBox(height: AppSpacing.lg),

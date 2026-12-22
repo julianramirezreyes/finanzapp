@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_provider.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_config_repository.dart';
 import 'package:finanzapp_v2/features/budgets/data/budget_repository.dart';
@@ -252,7 +253,10 @@ class _HouseholdBudgetTabState extends ConsumerState<HouseholdBudgetTab> {
             );
 
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+              padding: scrollPaddingWithBottomInset(
+                context,
+                const EdgeInsets.all(AppSpacing.lg),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

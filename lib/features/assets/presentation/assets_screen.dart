@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/features/assets/data/asset_repository.dart';
 import 'package:finanzapp_v2/features/assets/domain/asset.dart';
 import 'package:finanzapp_v2/shared/format/cop_amount.dart';
@@ -91,8 +92,9 @@ class AssetsScreen extends ConsumerWidget {
                         onAction: () => _showAssetDialog(context, ref),
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg,
+                        padding: scrollPaddingWithBottomInset(
+                          context,
+                          const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                         ),
                         itemCount: assets.length + 1,
                         itemBuilder: (context, index) {

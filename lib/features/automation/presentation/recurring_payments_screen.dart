@@ -1,3 +1,4 @@
+import 'package:finanzapp_v2/core/presentation/system_insets.dart';
 import 'package:finanzapp_v2/core/invalidation/data_invalidator.dart';
 import 'package:finanzapp_v2/features/automation/data/automation_repository.dart';
 import 'package:finanzapp_v2/features/automation/domain/recurring_payment.dart';
@@ -60,7 +61,11 @@ class RecurringPaymentsScreen extends ConsumerWidget {
 
           return ListView.builder(
             itemCount: payments.length,
-            padding: const EdgeInsets.all(AppSpacing.lg),
+            padding: scrollPaddingWithBottomInset(
+              context,
+              const EdgeInsets.all(AppSpacing.lg),
+              fab: true,
+            ),
             itemBuilder: (context, index) {
               final payment = payments[index];
               final isDue = !payment.nextExecutionDate.isAfter(DateTime.now());
