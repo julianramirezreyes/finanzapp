@@ -33,6 +33,13 @@ class AccountWithPocketsTile extends StatelessWidget {
     this.showDragHandle = false,
   });
 
+  bool get _isInvestment => type.toLowerCase() == 'investment';
+
+  /// En cuentas de inversión los bolsillos se llaman "inversiones".
+  String _pocketNoun(int count) => _isInvestment
+      ? (count > 1 ? 'inversiones' : 'inversión')
+      : (count > 1 ? 'bolsillos' : 'bolsillo');
+
   String get _typeLabel {
     switch (type.toLowerCase()) {
       case 'cash':
@@ -97,13 +104,15 @@ class AccountWithPocketsTile extends StatelessWidget {
                     Row(
                       children: [
                         Icon(
-                          Icons.savings_outlined,
+                          _isInvestment
+                              ? Icons.trending_up_rounded
+                              : Icons.savings_outlined,
                           size: 14,
                           color: AppColors.info,
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          '$pocketsCount bolsillo${pocketsCount > 1 ? 's' : ''} (${currencyFormat.format(pocketsTotal)})',
+                          '$pocketsCount ${_pocketNoun(pocketsCount)} (${currencyFormat.format(pocketsTotal)})',
                           style: TextStyle(fontSize: 11, color: AppColors.info),
                         ),
                       ],

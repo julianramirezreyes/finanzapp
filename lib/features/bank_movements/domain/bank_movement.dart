@@ -76,6 +76,7 @@ class BankContext {
     this.pocketNames = const {},
     this.cardNames = const {},
     this.cardOwnerById = const {},
+    this.bankIsInvestment = false,
   });
 
   final String bankId;
@@ -91,6 +92,13 @@ class BankContext {
 
   /// vault card id -> account id that owns the card (all the user's cards).
   final Map<String, String> cardOwnerById;
+
+  /// El banco es una cuenta de inversión: sus bolsillos se llaman
+  /// "Inversión X".
+  final bool bankIsInvestment;
+
+  /// "Bolsillo" / "Inversión" según el tipo del banco.
+  String get pocketNoun => bankIsInvestment ? 'Inversión' : 'Bolsillo';
 
   Set<String> get cardIds => cardNames.keys.toSet();
 }
@@ -131,7 +139,7 @@ BankMovement? toBankMovement(Transaction t, BankContext ctx) {
   // Label of where inside the bank the movement lives.
   String sourceLabel;
   if (t.pocketId != null && ctx.pocketNames.containsKey(t.pocketId)) {
-    sourceLabel = 'Bolsillo ${ctx.pocketNames[t.pocketId]}';
+    sourceLabel = '${ctx.pocketNoun} ${ctx.pocketNames[t.pocketId]}';
   } else if (cardHere && (t.paidWithCreditCard || isCardPayment(t))) {
     sourceLabel = 'Tarjeta ${cardName(card)}';
   } else if (onBank) {

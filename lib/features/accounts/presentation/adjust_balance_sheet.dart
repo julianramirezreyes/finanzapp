@@ -19,6 +19,7 @@ Future<BalanceAdjustment?> showAdjustBalanceSheet(
   required String accountName,
   required double currentBalance,
   double pocketsTotal = 0,
+  bool isInvestment = false,
 }) {
   return showModalBottomSheet<BalanceAdjustment>(
     context: context,
@@ -35,6 +36,7 @@ Future<BalanceAdjustment?> showAdjustBalanceSheet(
       accountName: accountName,
       currentBalance: currentBalance,
       pocketsTotal: pocketsTotal,
+      isInvestment: isInvestment,
     ),
   );
 }
@@ -46,12 +48,17 @@ class AdjustBalanceSheet extends ConsumerStatefulWidget {
     required this.accountName,
     required this.currentBalance,
     this.pocketsTotal = 0,
+    this.isInvestment = false,
   });
 
   final String accountId;
   final String accountName;
   final double currentBalance;
   final double pocketsTotal;
+
+  /// Cuenta de inversión: la nota habla de "inversiones" en vez de
+  /// "bolsillos".
+  final bool isInvestment;
 
   @override
   ConsumerState<AdjustBalanceSheet> createState() => _AdjustBalanceSheetState();
@@ -204,7 +211,8 @@ class _AdjustBalanceSheetState extends ConsumerState<AdjustBalanceSheet> {
             if (widget.pocketsTotal != 0) ...[
               const SizedBox(height: AppSpacing.sm),
               Text(
-                'Este saldo no incluye tus bolsillos '
+                'Este saldo no incluye tus '
+                '${widget.isInvestment ? 'inversiones' : 'bolsillos'} '
                 '(${formatAdjustmentMoney(widget.pocketsTotal)}). '
                 'El ajuste solo cambia el saldo de la cuenta.',
                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary),

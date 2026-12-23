@@ -406,8 +406,10 @@ class _BankMovementsScreenState extends ConsumerState<BankMovementsScreen> {
         const _Source('Cuenta', Icons.wallet_outlined, MainAccountSource()),
       for (final id in pocketIds)
         _Source(
-          data.context.pocketNames[id] ?? 'Bolsillo',
-          Icons.savings_outlined,
+          data.context.pocketNames[id] ?? data.context.pocketNoun,
+          data.context.bankIsInvestment
+              ? Icons.trending_up_rounded
+              : Icons.savings_outlined,
           PocketSource(id),
         ),
       for (final id in cardIds)

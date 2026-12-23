@@ -167,6 +167,9 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     final meta = _resolveAccountMeta();
     final typeLabel = _typeLabel(meta.type);
     final subtitle = typeLabel != null ? 'Bóveda · $typeLabel' : 'Bóveda';
+    // En cuentas de inversión los "bolsillos" se presentan como "Inversiones"
+    // (mismo backend de bolsillos, solo cambian textos e iconos).
+    final copy = PocketSectionCopy.forAccountType(meta.type);
     final currency = NumberFormat.currency(
       symbol: '\$',
       decimalDigits: 0,
@@ -189,7 +192,15 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
               fab: true,
             ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Bolsillos / Inversiones también con la bóveda vacía (p. ej.
+                // Trii o Pibank sin tarjetas ni cuentas vinculadas).
+                _buildPocketsSection(context, copy),
+                const SizedBox(height: AppSpacing.lg),
+                const Divider(),
+                const SizedBox(height: AppSpacing.md),
+
                 if (hasCreditCards) _buildDebtPanel(debtAsync, isDark),
                 // Estado vacío con la marca de agua tenue de la entidad detrás
                 // (solo aquí, NUNCA cuando la bóveda tiene ítems).
@@ -218,7 +229,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildPocketsSection(context),
+              _buildPocketsSection(context, copy),
 
               const SizedBox(height: AppSpacing.lg),
               const Divider(),
@@ -514,6 +525,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       accountName: widget.accountName,
       currentBalance: currentBalance,
       pocketsTotal: pocketsTotal,
+      isInvestment: _resolveAccountMeta().type?.toLowerCase() == 'investment',
     );
     if (result == null || !mounted) return;
     final sign = result.kind == BalanceAdjustmentKind.income ? '+' : '-';
@@ -534,7 +546,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     );
   }
 
-  Widget _buildPocketsSection(BuildContext context) {
+  Widget _buildPocketsSection(BuildContext context, PocketSectionCopy copy) {
     final pocketsAsync = ref.watch(pocketsProvider(widget.accountId));
     final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
 
@@ -545,7 +557,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'Bolsillos',
+              copy.sectionTitle,
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -554,7 +566,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
             ),
             IconButton(
               icon: const Icon(Icons.add_circle, color: AppColors.income),
-              onPressed: () => _showCreatePocketDialog(context),
+              tooltip: copy.createTitle,
+              onPressed: () => _showCreatePocketDialog(context, copy),
             ),
           ],
         ),
@@ -570,10 +583,10 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.savings_outlined, color: AppColors.textMuted),
+                    Icon(copy.emptyIcon, color: AppColors.textMuted),
                     const SizedBox(width: AppSpacing.sm),
                     Text(
-                      'Sin bolsillos aún',
+                      copy.emptyText,
                       style: TextStyle(color: AppColors.textMuted),
                     ),
                   ],
@@ -584,64 +597,80 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
               children: pockets.map((pocket) {
                 return Card(
                   child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                    ),
+                    horizontalTitleGap: AppSpacing.sm,
+                    minLeadingWidth: 40,
                     leading: CircleAvatar(
                       backgroundColor: context.stateFill(AppColors.info),
                       child: Icon(
-                        Icons.savings,
+                        copy.itemIcon,
                         color: AppColors.info,
                         size: 20,
                       ),
                     ),
-                    title: Text(pocket.name),
+                    title: Text(
+                      pocket.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(currency.format(pocket.balance)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          icon: const Icon(
-                            Icons.edit,
-                            size: 20,
-                            color: AppColors.textMuted,
-                          ),
+                        _PocketActionButton(
+                          icon: Icons.edit,
+                          iconSize: 20,
+                          color: AppColors.textMuted,
                           onPressed: () =>
-                              _showEditPocketDialog(context, pocket),
+                              _showEditPocketDialog(context, pocket, copy),
                           tooltip: 'Editar',
                         ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.delete_outline,
-                            size: 20,
-                            color: AppColors.expense,
-                          ),
+                        _PocketActionButton(
+                          icon: Icons.delete_outline,
+                          iconSize: 20,
+                          color: AppColors.expense,
                           onPressed: () => _confirmDeletePocket(
                             context,
                             pocket.id,
                             pocket.name,
+                            copy,
                           ),
                           tooltip: 'Eliminar',
                         ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.add_circle_outline,
-                            color: AppColors.income,
+                        _PocketActionButton(
+                          icon: Icons.add_circle_outline,
+                          color: AppColors.income,
+                          onPressed: () => _showAmountDialog(
+                            context,
+                            pocket.id,
+                            pocket.name,
+                            true,
+                            copy,
                           ),
-                          onPressed: () =>
-                              _showAmountDialog(context, pocket.id, true),
                           tooltip: 'Agregar',
                         ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.remove_circle_outline,
-                            color: AppColors.expense,
+                        _PocketActionButton(
+                          icon: Icons.remove_circle_outline,
+                          color: AppColors.expense,
+                          onPressed: () => _showAmountDialog(
+                            context,
+                            pocket.id,
+                            pocket.name,
+                            false,
+                            copy,
                           ),
-                          onPressed: () =>
-                              _showAmountDialog(context, pocket.id, false),
-                          tooltip: 'Sacar',
+                          tooltip: copy.isInvestment ? 'Retirar' : 'Sacar',
                         ),
                       ],
                     ),
-                    onLongPress: () =>
-                        _confirmDeletePocket(context, pocket.id, pocket.name),
+                    onLongPress: () => _confirmDeletePocket(
+                      context,
+                      pocket.id,
+                      pocket.name,
+                      copy,
+                    ),
                   ),
                 );
               }).toList(),
@@ -654,20 +683,24 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     );
   }
 
-  void _showCreatePocketDialog(BuildContext context) {
+  void _showCreatePocketDialog(BuildContext context, PocketSectionCopy copy) {
     final nameController = TextEditingController();
     final balanceController = TextEditingController();
 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Nuevo Bolsillo'),
+        title: Text(copy.createTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameController,
-              decoration: const InputDecoration(labelText: 'Nombre'),
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                labelText: 'Nombre',
+                hintText: copy.nameHint,
+              ),
             ),
             const SizedBox(height: AppSpacing.md),
             TextField(
@@ -716,14 +749,16 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
   void _showAmountDialog(
     BuildContext context,
     String pocketId,
+    String pocketName,
     bool isDeposit,
+    PocketSectionCopy copy,
   ) {
     final amountController = TextEditingController();
 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(isDeposit ? 'Agregar' : 'Sacar'),
+        title: Text(copy.amountTitle(isDeposit: isDeposit, name: pocketName)),
         content: TextField(
           controller: amountController,
           decoration: const InputDecoration(
@@ -772,18 +807,22 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     );
   }
 
-  void _showEditPocketDialog(BuildContext context, Pocket pocket) {
+  void _showEditPocketDialog(
+    BuildContext context,
+    Pocket pocket,
+    PocketSectionCopy copy,
+  ) {
     final nameController = TextEditingController(text: pocket.name);
 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Editar Bolsillo'),
+        title: Text(copy.editTitle),
         content: TextField(
           controller: nameController,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Nombre',
-            hintText: 'Nombre del bolsillo',
+            hintText: copy.editNameHint,
           ),
           textCapitalization: TextCapitalization.words,
         ),
@@ -822,12 +861,13 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     BuildContext context,
     String pocketId,
     String pocketName,
+    PocketSectionCopy copy,
   ) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Eliminar Bolsillo'),
-        content: Text('¿Eliminar "$pocketName"? Se perderá el saldo.'),
+        title: Text(copy.deleteTitle),
+        content: Text(copy.deleteMessage(pocketName)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -841,6 +881,10 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                     .read(pocketRepositoryProvider)
                     .deletePocket(widget.accountId, pocketId);
                 ref.invalidate(pocketsProvider(widget.accountId));
+                // Al eliminar, el saldo del bolsillo/inversión vuelve a la
+                // cuenta: refrescar el saldo del header y el dashboard.
+                ref.invalidate(accountsListProvider);
+                ref.invalidate(dashboardProvider);
                 if (!context.mounted) return;
                 Navigator.pop(context);
               } catch (e) {
@@ -1815,6 +1859,83 @@ class _AdjustBalanceButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         shape: const StadiumBorder(),
         visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+}
+
+/// Textos e iconos de la sección de bolsillos de la bóveda.
+///
+/// Las cuentas de inversión (accountType == 'investment') reutilizan el
+/// mismo backend de bolsillos, pero se muestran como "Inversiones": plata
+/// separada del disponible que vuelve a la cuenta al retirarla.
+class PocketSectionCopy {
+  const PocketSectionCopy._(this.isInvestment);
+
+  factory PocketSectionCopy.forAccountType(String? accountType) =>
+      PocketSectionCopy._(accountType?.toLowerCase() == 'investment');
+
+  final bool isInvestment;
+
+  String get sectionTitle => isInvestment ? 'Inversiones' : 'Bolsillos';
+  String get emptyText =>
+      isInvestment ? 'Sin inversiones aún' : 'Sin bolsillos aún';
+  IconData get emptyIcon =>
+      isInvestment ? Icons.trending_up_rounded : Icons.savings_outlined;
+  IconData get itemIcon =>
+      isInvestment ? Icons.trending_up_rounded : Icons.savings;
+
+  String get createTitle => isInvestment ? 'Nueva inversión' : 'Nuevo Bolsillo';
+  String? get nameHint =>
+      isInvestment ? 'Ej: Acciones GEB, Bitcoin, CDT' : null;
+  String get editTitle => isInvestment ? 'Editar inversión' : 'Editar Bolsillo';
+  String get editNameHint =>
+      isInvestment ? 'Nombre de la inversión' : 'Nombre del bolsillo';
+
+  String amountTitle({required bool isDeposit, required String name}) {
+    if (!isInvestment) return isDeposit ? 'Agregar' : 'Sacar';
+    return isDeposit ? 'Invertir en $name' : 'Retirar de inversión';
+  }
+
+  String get deleteTitle =>
+      isInvestment ? 'Eliminar inversión' : 'Eliminar Bolsillo';
+
+  /// Al eliminar un bolsillo/inversión, fz_delete_pocket devuelve su saldo
+  /// a la cuenta (no se pierde), por eso en inversiones se dice así.
+  String deleteMessage(String name) => isInvestment
+      ? '¿Eliminar inversión "$name"? Su saldo volverá al disponible de la '
+            'cuenta.'
+      : '¿Eliminar "$name"? Se perderá el saldo.';
+}
+
+/// Botón de acción compacto de una fila de bolsillo/inversión, para que el
+/// nombre (p. ej. "Emergencias") no se parta por falta de ancho.
+class _PocketActionButton extends StatelessWidget {
+  const _PocketActionButton({
+    required this.icon,
+    required this.color,
+    required this.onPressed,
+    required this.tooltip,
+    this.iconSize = 24,
+  });
+
+  final IconData icon;
+  final Color color;
+  final VoidCallback onPressed;
+  final String tooltip;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon, size: iconSize, color: color),
+      onPressed: onPressed,
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     );
   }

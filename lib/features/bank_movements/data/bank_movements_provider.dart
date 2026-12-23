@@ -54,6 +54,9 @@ final bankMovementsProvider = FutureProvider.autoDispose
         pocketNames: {for (final p in pockets) p.id: p.name},
         cardNames: {for (final c in bankCards) c.id: c.title},
         cardOwnerById: {for (final c in allCards) c.id: c.accountId},
+        bankIsInvestment: accounts.any(
+          (a) => a.id == bankId && a.type.toLowerCase() == 'investment',
+        ),
       );
 
       return BankMovementsData(
