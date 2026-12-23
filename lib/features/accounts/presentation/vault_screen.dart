@@ -730,13 +730,21 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                     .read(pocketRepositoryProvider)
                     .createPocket(widget.accountId, name, balance);
                 ref.invalidate(pocketsProvider(widget.accountId));
+                // Desde la migración 061, el saldo inicial se descuenta del
+                // disponible de la cuenta: refrescar el saldo del header y el
+                // dashboard.
+                ref.invalidate(accountsListProvider);
+                ref.invalidate(dashboardProvider);
                 if (!context.mounted) return;
                 Navigator.pop(context);
               } catch (e) {
                 if (!context.mounted) return;
+                // Los errores del servidor (p. ej. FZ400 'Saldo insuficiente
+                // en la cuenta') ya traen un mensaje en español.
+                final message = e is DataFailure ? e.message : 'Error: $e';
                 ScaffoldMessenger.of(
                   context,
-                ).showSnackBar(SnackBar(content: Text('Error: $e')));
+                ).showSnackBar(SnackBar(content: Text(message)));
               }
             },
             child: const Text('Crear'),

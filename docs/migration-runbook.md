@@ -2290,3 +2290,17 @@ After: table present with RLS enabled, policy `fz_user_preferences_select`, no t
 Functional check as the real user inside a rolled-back block: set then get returned the same object, 1 visible row; after the rollback the table has 0 rows.
 Security advisors: only the two expected `authenticated_security_definer_function_executable` warnings for the new RPCs (same intentional pattern as every other `fz_*` RPC). Performance advisors: nothing for this table.
 
+
+## Pocket creation debits the account: migration 061 (20250101000061) - 061 APPLIED to production 2026-12-23
+
+- 061 replaces `fz_create_pocket(account_id, name, initial_balance)` so that creating a pocket or investment ("Inversiones" in investment accounts) with an initial balance debits that amount from the account's available balance, atomically (account row locked `FOR UPDATE`). If the account holds less than the initial balance it fails with `FZ400` 'Saldo insuficiente en la cuenta' and nothing is created. Initial balance 0 leaves the account unchanged; a negative initial balance or a blank name is rejected (`FZ400`).
+- Supersedes the 2026-10-12 "accepted known quirk" of 032 (create did not debit the account, so deleting the pocket later created money). User decision 2026-12-23.
+- Only future creations change; existing pockets and balances are not touched.
+- The app (vault screen) refreshes `accountsListProvider` / `dashboardProvider` after creating a pocket so the header balance updates immediately, and shows the server message on error.
+- Rollback: `supabase/rollback/20250101000061_fz_create_pocket_debit_account.down.sql` (restores the 032 definition).
+
+### 061 applied to production (2026-12-23)
+
+Applied via Supabase MCP `apply_migration` (name `fz_create_pocket_debit_account`, recorded as version 20261223192516), user-approved. Function replacement only, no existing row touched, so no fresh full backup was taken.
+After: `fz_create_pocket` is SECURITY DEFINER with search_path = '', EXECUTE for authenticated, not for anon.
+Functional check as the real user inside a block that ends by raising (rolled back): create with 1000 on an investment account of 4,597,951 left 4,596,951; create with balance + 1 failed with FZ400 'Saldo insuficiente en la cuenta' and left the balance and pocket count unchanged; create with 0 and with null left the balance unchanged; negative initial balance and blank name -> FZ400; another user's account -> FZ404; create with exactly the balance left 0. Afterwards: 6 pockets, 0 verification rows, 1223 transactions, account balances hash unchanged.
